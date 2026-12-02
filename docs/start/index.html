@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An interactive terminal and local app preview in one browser workspace.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="Quickstart · Ormos">
+  <meta property="og:description" content="An interactive terminal and local app preview in one browser workspace.">
+  <meta property="og:image" content="https://www.ormos.dev/assets/preview.png">
+  <title>Quickstart · Ormos</title>
+  <link rel="canonical" href="https://www.ormos.dev/start/">
+  <link rel="icon" href="../assets/ormos.svg">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="../" aria-label="Ormos home"><img src="../assets/ormos.svg" width="31" height="31" alt="">Ormos</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="../start/" aria-current="page">Quickstart</a><a href="../docs/">Docs</a><a href="https://github.com/nicodes/ormos">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<div class="docs-layout wrap">
+  <aside class="on-page">
+    <nav aria-label="On this page">
+      <a href="#install">Install Ormos</a>
+      <a href="#launch">Start a local workspace</a>
+      <a href="#preview-app">Preview an app</a>
+    </nav>
+  </aside>
+  <article class="article">
+    <h1 class="visually-hidden">Quickstart</h1>
+<section>
+  <h2 id="install">Install Ormos</h2>
+<p>Use an x86_64 or arm64 Linux or macOS machine. The installer checks the release archive and executable version and puts the binary in <code>~/.local/bin</code>. Open a new shell to pick up any PATH change.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>curl -fsSL https://ormos.dev/install | sh</code><button type="button" class="copy" data-copy aria-label="Copy install Ormos command" title="Copy" hidden></button></div></div>
+</section>
+<section>
+  <h2 id="launch">Start a local workspace</h2>
+<div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>ormos ui</code><button type="button" class="copy" data-copy aria-label="Copy start Ormos command" title="Copy" hidden></button></div></div><p>Open the printed address. The default is <code>http://127.0.0.1:4242</code>. Add <code>--port</code> to use another port or <code>--cwd</code> to choose the starting directory for shells.</p><p>The terminal opens in the browser. Click <strong>+</strong> for a second shell, or choose the preview icon on the left to switch views.</p>
+</section>
+<section>
+  <h2 id="preview-app">Preview an app</h2>
+<p>Start your development server in a terminal tab. Switch to Preview and enter the app’s local HTTP port. Enter a port and path such as <code>3000/about</code> to open a particular page.</p><img src="../assets/preview.png" width="1000" height="625" alt="The Ormos preview showing a local Field notes website on port 3000." loading="lazy"><p>Try the <a href="../docs/#examples">Field notes example</a> if you do not have an app running.</p>
+</section>
+
+  </article>
+</div>
+  </main>
+</body>
+</html>

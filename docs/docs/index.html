@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An interactive terminal and local app preview in one browser workspace.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="Docs · Ormos">
+  <meta property="og:description" content="An interactive terminal and local app preview in one browser workspace.">
+  <meta property="og:image" content="https://www.ormos.dev/assets/preview.png">
+  <title>Docs · Ormos</title>
+  <link rel="canonical" href="https://www.ormos.dev/docs/">
+  <link rel="icon" href="../assets/ormos.svg">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="../" aria-label="Ormos home"><img src="../assets/ormos.svg" width="31" height="31" alt="">Ormos</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="../start/">Quickstart</a><a href="../docs/" aria-current="page">Docs</a><a href="https://github.com/nicodes/ormos">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<div class="docs-layout wrap">
+  <aside class="on-page">
+    <nav aria-label="On this page">
+      <details open><summary>Setup</summary><div class="on-page-subsections" role="group" aria-label="Setup topics"><a href="#setup">Choose a local workspace</a>
+<a href="#tailnet">Reach the workspace privately</a>
+<a href="#home-screen">Add Ormos to a home screen</a></div></details>
+      <details open><summary>Usage</summary><div class="on-page-subsections" role="group" aria-label="Usage topics"><a href="#usage">Manage terminal tabs</a>
+<a href="#shortcuts">Send keys, commands, and prompts</a>
+<a href="#address">Load and revisit previews</a></div></details>
+      <details open><summary>Testing</summary><div class="on-page-subsections" role="group" aria-label="Testing topics"><a href="#testing">Check a local installation</a>
+<a href="#source">Verify a source checkout</a></div></details>
+      <details open><summary>Architecture</summary><div class="on-page-subsections" role="group" aria-label="Architecture topics"><a href="#architecture">How the browser reaches an app</a>
+<a href="#boundaries">Workspace and preview boundaries</a></div></details>
+      <details open><summary>Examples</summary><div class="on-page-subsections" role="group" aria-label="Examples topics"><a href="#examples">Serve the Field notes sample</a></div></details>
+    </nav>
+  </aside>
+  <article class="article">
+    <h1 class="visually-hidden">Docs</h1>
+<section>
+  <h2 id="setup">Setup</h2>
+<div class="docs-sections">
+<section>
+  <h3 id="local">Choose a local workspace</h3>
+<p>Ormos binds to loopback by default. Each terminal opens in your home directory unless you choose another working directory.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>ormos ui --cwd /path/to/project --port 4242</code><button type="button" class="copy" data-copy aria-label="Copy start a project workspace command" title="Copy" hidden></button></div></div>
+</section>
+<section>
+  <h3 id="tailnet">Reach the workspace privately</h3>
+<p>Use Tailscale Serve if you need the workspace from another device. Replace <code>box.example.ts.net</code> with your Tailscale DNS name and keep the Ormos listener on loopback. Run these in separate terminals.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>ormos ui --port 4242 --hosts box.example.ts.net:4242
+
+tailscale serve --bg --https=4242 http://127.0.0.1:4242</code></pre></div><p>Visit <code>https://box.example.ts.net:4242</code> on your tailnet. Use trusted devices and network access rules, since anyone with workspace access can control its terminals as your user. Ormos can forward app previews through additional private Serve ports.</p>
+</section>
+<section>
+  <h3 id="home-screen">Add Ormos to a home screen</h3>
+<p>Open the private HTTPS workspace on your phone. In Safari, choose <strong>Share</strong> and <strong>Add to Home Screen</strong>. On Android use your browser’s installation or home-screen option. The workspace host must be running and reachable.</p>
+</section>
+</div>
+</section>
+<section>
+  <h2 id="usage">Usage</h2>
+<div class="docs-sections">
+<section>
+  <h3 id="shells">Manage terminal tabs</h3>
+<p>Each tab opens an independent shell. Click the selected tab’s name to rename it and press Enter to save. Closing a tab stops its shell. Switching to Preview keeps your shells running.</p><img src="../assets/controls.png" width="1000" height="625" alt="Two Ormos terminal tabs and the keyboard controls menu." loading="lazy">
+</section>
+<section>
+  <h3 id="shortcuts">Send keys, commands, and prompts</h3>
+<p>The bottom toolbar sends common keys and opens the keyboard on touch devices. Shift applies to the next key. Open the terminal menu to save a command that runs when selected, or a prompt that pastes without executing. Both lists live in the browser’s storage.</p>
+</section>
+<section>
+  <h3 id="address">Load and revisit previews</h3>
+<p>Enter a port, a port plus a path, or a localhost HTTP URL. The address is relative to the machine running Ormos. The history dropdown shows recently entered addresses. For an app that blocks embedding, use <strong>Open preview in new tab</strong> in the preview menu.</p>
+</section>
+</div>
+</section>
+<section>
+  <h2 id="testing">Testing</h2>
+<div class="docs-sections">
+<section>
+  <h3 id="smoke">Check a local installation</h3>
+<div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>ormos --json --version</code><button type="button" class="copy" data-copy aria-label="Copy check the installed version command" title="Copy" hidden></button></div></div><p>Start the workspace, open a terminal, and print a short message. Reload the browser and confirm that the tab and its output reconnect. Then enter the port of a running HTTP app in Preview.</p>
+</section>
+<section>
+  <h3 id="source">Verify a source checkout</h3>
+<div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>mise run setup
+mise run build
+mise run test
+mise run test:e2e</code></pre></div><p>The build packages the browser UI and matching native API. The browser suite exercises workspace and preview journeys.</p>
+</section>
+</div>
+</section>
+<section>
+  <h2 id="architecture">Architecture</h2>
+<div class="docs-sections">
+<section>
+  <h3 id="flow">How the browser reaches an app</h3>
+<figure class="diagram"><figcaption>Workspace and app ports</figcaption><ol class="flow"><li><strong>Browser</strong><span>Terminal or Preview view</span></li><li class="focus-node"><strong>Local API</strong><span>Controls the workspace</span></li><li><strong>Forwarded origin</strong><span>Separate preview port</span></li><li><strong>App</strong><span>Your loopback HTTP server</span></li></ol></figure><p>The launcher serves a browser workspace and supervises its local API. Shells use native pseudoterminals and carry input and output through WebSockets. The preview address opens a separate origin that routes to one local app port.</p>
+</section>
+<section>
+  <h3 id="boundaries">Workspace and preview boundaries</h3>
+<p>The UI checks its host and origin. Preview connections use their own sandboxed frame and a fixed local destination. Preview forwarding supports WebSocket reload and streamed responses. The app should use its own access controls if it already accepts connections independently.</p>
+</section>
+</div>
+</section>
+<section>
+  <h2 id="examples">Examples</h2>
+<div class="docs-sections">
+<section>
+  <h3 id="field-notes">Serve the Field notes sample</h3>
+<p>Save the two files in the same folder. Start an Ormos workspace in that folder, run the server in a terminal tab, then enter <code>3000</code> in Preview.</p><div class="listing"><div class="listing-bar"><strong><span class="file-icon" aria-hidden="true"></span>index.html</strong><button type="button" class="copy" data-copy aria-label="Copy index.html" title="Copy" hidden></button></div><pre tabindex="0"><code>&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;&lt;title&gt;Field notes&lt;/title&gt;
+&lt;style&gt;
+:root { color-scheme: dark; font: 18px/1.6 system-ui; color: #edf5ef; background: #122023; }
+body { max-width: 700px; margin: 8vh auto; padding: 0 28px; }
+h1 { font-size: clamp(2.4rem, 8vw, 4.4rem); line-height: 1; letter-spacing: -.06em; margin: 0 0 .35em; color: #b1f0d9; }
+p { color: #bfcfc7; }
+ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 14px; }
+li { background: #1a3030; border: 1px solid #3d5a51; border-radius: .75rem; padding: 1rem; }
+strong { display: block; }
+&lt;/style&gt;
+&lt;main&gt;&lt;h1&gt;Field notes&lt;/h1&gt;&lt;p&gt;A small local website served from the terminal.&lt;/p&gt;
+&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Juniper&lt;/strong&gt;South trail&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Blue flax&lt;/strong&gt;West meadow&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Chokecherry&lt;/strong&gt;Creek bend&lt;/li&gt;&lt;/ul&gt;
+&lt;/main&gt;&lt;/html&gt;</code></pre></div><div class="listing"><div class="listing-bar"><strong><span class="file-icon" aria-hidden="true"></span>server.py</strong><button type="button" class="copy" data-copy aria-label="Copy server.py" title="Copy" hidden></button></div><pre tabindex="0"><code>from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+print(&quot;Field notes running on localhost:3000&quot;, flush=True)
+ThreadingHTTPServer((&quot;127.0.0.1&quot;, 3000), SimpleHTTPRequestHandler).serve_forever()</code></pre></div><figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>python3 server.py</code><button type="button" class="copy" data-copy aria-label="Copy run the example command" title="Copy" hidden></button></figcaption><img src="../assets/terminal.png" width="1000" height="625" alt="The Ormos terminal running a local Python web server." loading="lazy"></figure><img src="../assets/preview.png" width="1000" height="625" alt="The Ormos preview showing a local Field notes website on port 3000." loading="lazy">
+</section>
+</div>
+</section>
+
+  </article>
+</div>
+  </main>
+</body>
+</html>
