@@ -3,19 +3,114 @@ updates:
 - package-ecosystem: github-actions
   directories:
   - /
-  - /.github/actions/*
+  - /.akros
+  schedule:
+    interval: daily
+  groups:
+    routine-updates:
+      patterns:
+      - '*'
+      exclude-patterns:
+      - nicodes/komizo-actions/*
+      - aviorstudio/gdam-actions/*
+      - '*clerk*'
+      - '*pocketbase*'
+      - '*crypto*'
+      - '*jsonwebtoken*'
+      - '*jose*'
+      - '*oauth*'
+      - '*openid*'
+      - '*passport*'
+      - '*bcrypt*'
+      - '*argon2*'
+      - '@noble/*'
+      - '*prisma*'
+      - '*drizzle*'
+      - '*migrate*'
+      - '@xterm/addon-fit'
+      - github.com/atotto/clipboard
+      - github.com/charmbracelet/colorprofile
+      - github.com/charmbracelet/x/ansi
+      - github.com/charmbracelet/x/cellbuf
+      - github.com/charmbracelet/x/term
+      - github.com/clipperhouse/displaywidth
+      - github.com/danielgatis/go-iterator
+      - github.com/erikgeiser/coninput
+      - github.com/hashicorp/yamux
+      - github.com/mattn/go-isatty
+      - github.com/mattn/go-localereader
+      - github.com/mattn/go-runewidth
+      - github.com/muesli/ansi
+      - github.com/muesli/cancelreader
+      - github.com/muesli/termenv
+      - github.com/rivo/uniseg
+      - github.com/vito/midterm
+      - github.com/xo/terminfo
+      - golang.org/x/crypto
+      - golang.org/x/sys
+      - golang.org/x/text
+      - modernc.org/sqlite
+      - github.com/jackc/pgx/*
+      - github.com/go-sql-driver/mysql
+      - go.mongodb.org/mongo-driver/*
+      - nicodes/akros*
+      update-types:
+      - minor
+      - patch
+    managed-releases:
+      patterns:
+      - nicodes/komizo-actions/*
+      - aviorstudio/gdam-actions/*
+      update-types:
+      - minor
+      - patch
+      exclude-patterns:
+      - nicodes/akros*
+    security-fixes:
+      applies-to: security-updates
+      patterns:
+      - '*'
+      exclude-patterns:
+      - nicodes/komizo-actions/*
+      - aviorstudio/gdam-actions/*
+      - '*clerk*'
+      - '*pocketbase*'
+      - '*crypto*'
+      - '*jsonwebtoken*'
+      - '*jose*'
+      - '*oauth*'
+      - '*openid*'
+      - '*passport*'
+      - '*bcrypt*'
+      - '*argon2*'
+      - '@noble/*'
+      - '*prisma*'
+      - '*drizzle*'
+      - '*migrate*'
+      - modernc.org/sqlite
+      - github.com/jackc/pgx/*
+      - github.com/go-sql-driver/mysql
+      - go.mongodb.org/mongo-driver/*
+      - nicodes/akros*
+    akros:
+      patterns:
+      - nicodes/akros*
+  open-pull-requests-limit: 5
+  cooldown:
+    default-days: 3
+    exclude:
+    - nicodes/akros*
+- package-ecosystem: cargo
   schedule:
     interval: weekly
     day: monday
-    time: "09:23"
+    time: 09:23
     timezone: Etc/UTC
   groups:
     routine-updates:
       patterns:
       - '*'
       exclude-patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
       - nicodes/komizo-actions/*
       - aviorstudio/gdam-actions/*
       - '*clerk*'
@@ -63,8 +158,6 @@ updates:
       - patch
     managed-releases:
       patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
       - nicodes/komizo-actions/*
       - aviorstudio/gdam-actions/*
       update-types:
@@ -75,8 +168,6 @@ updates:
       patterns:
       - '*'
       exclude-patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
       - nicodes/komizo-actions/*
       - aviorstudio/gdam-actions/*
       - '*clerk*'
@@ -100,101 +191,14 @@ updates:
   open-pull-requests-limit: 5
   cooldown:
     default-days: 3
-- package-ecosystem: gomod
-  directory: /
+  directories:
+  - /
+  - /crates/api
+- package-ecosystem: npm
+  directory: /app
   schedule:
     interval: weekly
     day: monday
-    time: "09:23"
+    time: 09:23
     timezone: Etc/UTC
-  groups:
-    routine-updates:
-      patterns:
-      - '*'
-      exclude-patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
-      - nicodes/komizo-actions/*
-      - aviorstudio/gdam-actions/*
-      - '*clerk*'
-      - '*pocketbase*'
-      - '*crypto*'
-      - '*jsonwebtoken*'
-      - '*jose*'
-      - '*oauth*'
-      - '*openid*'
-      - '*passport*'
-      - '*bcrypt*'
-      - '*argon2*'
-      - '@noble/*'
-      - '*prisma*'
-      - '*drizzle*'
-      - '*migrate*'
-      - '@xterm/addon-fit'
-      - github.com/atotto/clipboard
-      - github.com/charmbracelet/colorprofile
-      - github.com/charmbracelet/x/ansi
-      - github.com/charmbracelet/x/cellbuf
-      - github.com/charmbracelet/x/term
-      - github.com/clipperhouse/displaywidth
-      - github.com/danielgatis/go-iterator
-      - github.com/erikgeiser/coninput
-      - github.com/hashicorp/yamux
-      - github.com/mattn/go-isatty
-      - github.com/mattn/go-localereader
-      - github.com/mattn/go-runewidth
-      - github.com/muesli/ansi
-      - github.com/muesli/cancelreader
-      - github.com/muesli/termenv
-      - github.com/rivo/uniseg
-      - github.com/vito/midterm
-      - github.com/xo/terminfo
-      - golang.org/x/crypto
-      - golang.org/x/sys
-      - golang.org/x/text
-      - modernc.org/sqlite
-      - github.com/jackc/pgx/*
-      - github.com/go-sql-driver/mysql
-      - go.mongodb.org/mongo-driver/*
-      update-types:
-      - minor
-      - patch
-    managed-releases:
-      patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
-      - nicodes/komizo-actions/*
-      - aviorstudio/gdam-actions/*
-      update-types:
-      - minor
-      - patch
-    security-fixes:
-      applies-to: security-updates
-      patterns:
-      - '*'
-      exclude-patterns:
-      - nicodes/tools/*
-      - nicodes/cicd/*
-      - nicodes/komizo-actions/*
-      - aviorstudio/gdam-actions/*
-      - '*clerk*'
-      - '*pocketbase*'
-      - '*crypto*'
-      - '*jsonwebtoken*'
-      - '*jose*'
-      - '*oauth*'
-      - '*openid*'
-      - '*passport*'
-      - '*bcrypt*'
-      - '*argon2*'
-      - '@noble/*'
-      - '*prisma*'
-      - '*drizzle*'
-      - '*migrate*'
-      - modernc.org/sqlite
-      - github.com/jackc/pgx/*
-      - github.com/go-sql-driver/mysql
-      - go.mongodb.org/mongo-driver/*
   open-pull-requests-limit: 5
-  cooldown:
-    default-days: 3
