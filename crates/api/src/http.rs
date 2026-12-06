@@ -19,6 +19,9 @@ use std::{
     time::Duration,
 };
 use tokio::sync::OwnedSemaphorePermit;
+
+mod contract;
+
 pub struct App {
     pub workspace: Arc<Workspace>,
     pub previews: Arc<Previews>,
@@ -33,10 +36,7 @@ impl App {
         })
     }
     pub fn router(self: &Arc<Self>) -> Router {
-        Router::new()
-            .fallback(handle)
-            .layer(axum::middleware::from_fn(httpcontract::observe))
-            .with_state(self.clone())
+        contract::with_request_diagnostics(Router::new().fallback(handle)).with_state(self.clone())
     }
     pub async fn close(&self) {
         self.workspace.shutdown().await;
@@ -107,16 +107,10 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
             } else {
                 axum::http::StatusCode::SERVICE_UNAVAILABLE
             },
-            httpcontract::health(
-                if !ready {
-                    "unready"
-                } else if path == "/healthz" {
-                    "ok"
-                } else {
-                    "ready"
-                },
-                revision,
-            ),
+            Json(json!({
+                "status": if !ready { "unready" } else if path == "/healthz" { "ok" } else { "ready" },
+                "revision": revision,
+            })),
         )
             .into_response();
         if method == Method::HEAD {
@@ -309,11 +303,11 @@ fn audit(path: &std::path::Path) -> Result<Vec<Value>> {
     Ok(rows)
 }
 use std::os::unix::fs::OpenOptionsExt;
-struct HeldBody {
+struct HeldBody<T> {
     body: Body,
-    _permit: OwnedSemaphorePermit,
+    _retained: T,
 }
-impl http_body::Body for HeldBody {
+impl<T: Unpin> http_body::Body for HeldBody<T> {
     type Data = bytes::Bytes;
     type Error = axum::Error;
     fn poll_frame(
@@ -334,7 +328,7 @@ pub fn hold(response: Response, permit: OwnedSemaphorePermit) -> Response {
     response.map(|body| {
         Body::new(HeldBody {
             body,
-            _permit: permit,
+            _retained: permit,
         })
     })
 }

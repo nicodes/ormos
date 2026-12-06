@@ -1,7 +1,16 @@
 use ormos_api::{config::Config, http::App, workspace::Workspace};
+use tracing_subscriber::{Layer, filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 #[tokio::main]
 async fn main() {
-    httpcontract::init_logging();
+    let _ = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_ansi(false)
+                .with_writer(std::io::stderr)
+                .with_filter(Targets::new().with_target("http_contract", tracing::Level::INFO)),
+        )
+        .try_init();
     if let Err(error) = run().await {
         eprintln!("ormos: {}", error.message);
         std::process::exit(1);

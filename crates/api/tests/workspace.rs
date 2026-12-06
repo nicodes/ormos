@@ -554,16 +554,20 @@ async fn parser_credit_window_blocks_output_until_ack_without_blocking_resize() 
 #[tokio::test]
 async fn health_and_refusals_share_the_public_http_contract_in_an_owned_workspace() {
     let fixture = Fixture::new().await;
-    for path in ["/healthz", "/readyz"] {
+    for (path, status) in [("/healthz", "ok"), ("/readyz", "ready")] {
         let response = fixture
             .client
             .get(format!("{}{path}", fixture.url))
+            .header("x-request-id", "client-value")
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
-        assert!(response.headers().contains_key("x-request-id"));
+        let id = response.headers()["x-request-id"].to_str().unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let value: Value = response.json().await.unwrap();
+        assert_eq!(value["status"], status);
         assert!(value["revision"].as_str().is_some_and(|v| !v.is_empty()));
         let head = fixture
             .client
@@ -587,7 +591,11 @@ async fn health_and_refusals_share_the_public_http_contract_in_an_owned_workspac
         .unwrap()
         .to_owned();
     let value: Value = response.json().await.unwrap();
-    assert_eq!(value["error"]["request_id"], id);
-    assert!(value["error"]["code"].is_string());
+    assert_eq!(
+        value["error"],
+        json!({
+            "code": "http_error", "message": "host not allowed", "request_id": id,
+        })
+    );
     fixture.close().await;
 }

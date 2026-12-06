@@ -1,0 +1,3 @@
+# Synthetic credentials used by the workspace authentication tests.
+crates/api/tests/workspace.rs:generic-api-key:412
+crates/api/tests/workspace.rs:generic-api-key:454

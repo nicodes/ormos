@@ -379,21 +379,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
-name = "httpcontract"
-version = "0.1.0"
-source = "git+https://github.com/nicodes/tools?rev=185fa0d4fd80861af4c0012c6fb3d421fe8d8a2a#185fa0d4fd80861af4c0012c6fb3d421fe8d8a2a"
-dependencies = [
- "axum",
- "http-body",
- "http-body-util",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "httpdate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -713,7 +698,6 @@ dependencies = [
  "futures-util",
  "http-body",
  "http-body-util",
- "httpcontract",
  "hyper",
  "hyper-util",
  "jiff",
@@ -725,6 +709,9 @@ dependencies = [
  "tokio",
  "toml",
  "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
  "yawc",
 ]
@@ -757,9 +744,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
@@ -1237,7 +1224,9 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

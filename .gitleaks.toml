@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated build outputs and installed third-party npm dependencies"
+paths = ['''^\.artifacts/''', '''^dist/''', '''^app/node_modules/''']
