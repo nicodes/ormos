@@ -1,0 +1,30 @@
+name: source checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: source-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  source-checks:
+    name: ${{ github.event.pull_request.draft == true && 'Draft - ' || '' }}Source checks
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.akros
+        with:
+          task: binary-only
+      - name: Check project configuration
+        run: akros check
+      - name: Test the installer with local archives
+        run: cd tests && python3 -B -m unittest test_install.InstallerTest.test_latest_install_update_and_custom_path test_install.InstallerTest.test_all_release_platforms_and_explicit_versions test_install.InstallerTest.test_checksum_tampering_missing_and_duplicate_entries test_install.InstallerTest.test_download_failure_and_unsupported_targets
