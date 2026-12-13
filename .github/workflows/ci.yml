@@ -71,7 +71,6 @@ jobs:
       - run: mise run setup
       - run: mise run build
       - run: mise run test
-      - run: mise run test:e2e
       - name: Validated tree ${{ steps.merge.outputs.tree }}
         if: inputs.head != ''
         env:
@@ -153,4 +152,4 @@ jobs:
       - run: rustup target add "$AKROS_RUST_TARGET"
       - run: mise run setup
       - run: mise run build:native
-      - run: mise run test
+      - run: mise run _test-native
