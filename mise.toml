@@ -129,12 +129,34 @@ run = [
     "cd app && npm audit --audit-level=high",
 ]
 
+[tasks._test-artifacts]
+description = "Verify that the existing build matches the current source"
+hide = true
+shell = "bash -euo pipefail -c"
+run = '''
+for artifact in source.sha256 executable.sha256 ormos ormos-source ormos-api; do
+    if [[ ! -f .artifacts/build/$artifact ]]; then
+        printf 'Missing build artifact: %s. Run mise run build.\n' ".artifacts/build/$artifact" >&2
+        exit 1
+    fi
+done
+
+if ! { git rev-parse HEAD && git diff --binary HEAD --; } | shasum -a 256 | cmp -s .artifacts/build/source.sha256 -; then
+    printf 'Build artifacts are stale for the current source. Run mise run build.\n' >&2
+    exit 1
+fi
+
+if ! shasum -a 256 --check .artifacts/build/executable.sha256; then
+    printf 'Build executable checksums failed. Run mise run build.\n' >&2
+    exit 1
+fi
+'''
+
 [tasks."test:integration"]
 description = "Verify the installer, CLI and bundled API against the current source"
+depends = ["_test-artifacts"]
 shell = "bash -euo pipefail -c"
 run = [
-    "{ git rev-parse HEAD && git diff --binary HEAD --; } | shasum -a 256 | cmp -s .artifacts/build/source.sha256 -",
-    "shasum -a 256 --check .artifacts/build/executable.sha256",
     "python3 tests/build/platform_contract_test.py",
     '''ORMOS_INSTALL_TEST_VERSION="${AKROS_RELEASE_TAG:-${VERSION:-dev}}" python3 tests/test_install.py''',
     "python3 tests/test_cli.py",
@@ -161,8 +183,14 @@ run = [
 
 [tasks."test:e2e"]
 description = "Exercise the bundled workspace in a real browser"
+depends = ["_test-artifacts"]
 run = "cd app && node --test tests/preview.browser.mjs"
 
-[tasks.test]
-description = "Run declared checks without rebuilding"
+[tasks._test-native]
+description = "Run the checks required on every native platform"
+hide = true
 depends = ["test:lint", "test:unit", "test:security", "test:integration", "test:native"]
+
+[tasks.test]
+description = "Run all declared checks including the browser suite without rebuilding"
+depends = ["_test-native", "test:e2e"]
