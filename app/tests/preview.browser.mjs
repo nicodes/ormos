@@ -954,16 +954,23 @@ print('PAINT_FINISHED', flush=True)
           await page.emulateMedia({ reducedMotion: 'reduce' });
           const session = await context.newCDPSession(page);
           try {
+            // xterm may rebase its rows between any two frames. Measure the
+            // line the reader sees, including both layout and translation.
+            const marker = page.locator('.xterm-rows > div').filter({ hasText: 'SCROLL_ROW_0190' });
+            const lineY = () => marker.evaluate(node => node.getBoundingClientRect().top);
+            const initial = await lineY();
             await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 25 }] });
-            await page.waitForFunction(() => !!document.querySelector('.xterm-screen').style.transform);
-            const before = await page.locator('.xterm-screen').evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42);
-            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 27 }] });
-            await page.waitForFunction(before => Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.xterm-screen')).transform).m42 - before - 2) < 0.01, before);
+            for (const distance of [25, 27]) {
+              await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + distance }] });
+              await page.waitForFunction(expected => {
+                const row = [...document.querySelectorAll('.xterm-rows > div')].find(row => row.textContent.includes('SCROLL_ROW_0190'));
+                return row && Math.abs(row.getBoundingClientRect().top - expected) < 0.01;
+              }, initial + distance);
+            }
             await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-            const offset = await page.locator('.xterm-screen').evaluate(node => node.style.transform);
+            const offset = await lineY();
             await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            assert.equal(await page.locator('.xterm-screen').evaluate(node => node.style.transform), offset, 'Catching a fling must preserve its fractional position');
+            assert.equal(await lineY(), offset, 'Catching a fling must preserve its fractional position');
             await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
             await page.screenshot({ path: path.join(artifacts, 'phone-fractional-scroll.png') });
           } finally { await session.detach(); }
