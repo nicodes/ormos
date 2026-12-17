@@ -2,7 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 
 // A saved PTY stream contains cursor edits and grid changes. Parse them all,
 // but keep the renderer out of view until it paints the reconstructed screen.
-export function bindTerminalReplay(container: HTMLElement, terminal: Terminal) {
+export function bindTerminalReplay(container: HTMLElement, terminal: Terminal, onReveal: () => void) {
   let render: ReturnType<Terminal["onRender"]> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let following = true;
@@ -16,6 +16,7 @@ export function bindTerminalReplay(container: HTMLElement, terminal: Terminal) {
   function reveal() {
     cancel();
     restoring = false;
+    onReveal();
     container.removeAttribute("aria-busy");
     container.removeAttribute("data-restoring");
     container.removeAttribute("data-replay");

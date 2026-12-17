@@ -10,7 +10,7 @@ export class APIError extends Error {
     this.requestId = requestId;
   }
 }
-export async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, body?: object, signal?: AbortSignal, headers?: (values: Headers) => void): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   if (signal?.aborted) abort();
@@ -28,6 +28,7 @@ export async function request<T>(path: string, body?: object, signal?: AbortSign
         typeof problem?.code === "string" ? problem.code.slice(0,64) : "request_failed",
         response.headers?.get("X-Request-ID") || (typeof problem?.request_id === "string" ? problem.request_id.slice(0,128) : ""));
     }
+    headers?.(response.headers);
     return data as T;
   } finally {
     clearTimeout(timer);

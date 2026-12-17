@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 38bd9552fa7684fa564a0ab7e226bb3b7bac56caca96767ebd5ad0bd6d555dd9 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: ed5c86fafe2d1c4af731616d73b0824599634646267f969cba6f7f62dc027daa -->
 
 # ormos
 
@@ -84,6 +84,20 @@ Terminal content fills the pane between the shared header and a bottom quick-con
 Before loading an app, ormos prepares its forwarding route and the browser makes a credential-free HEAD reachability check, bounded by a 20-second overall timeout. Failure shows a centered “App unavailable” title and a short subtitle identifying the next step. This check does not certify that embedding is permitted; use Open in new tab if the app blocks iframes. Refresh checks the address again and reloads it. Navigation history retains up to 200 entered addresses; recent history retains 50 unique entries.
 
 The terminal uses a blinking light-gray vertical-bar cursor.
+
+## Faster screen restore for long histories
+
+An optional Node.js companion keeps the current screen of each live shell in memory. It uses one read-only viewer slot per shell. The browser can display live updates and send keystrokes while the usual connection reconstructs full scrollback. If the companion is missing or still catching up, normal replay handles the restore. No terminal output is written to browser storage.
+
+Run the companion from a checkout with the same pinned Node.js version as the app and installed dependencies. Supply the exact private workspace origin, a free loopback port and the loopback port of the terminal server.
+
+```sh
+cd app
+npm ci
+node screen-server.mjs https://box.example.ts.net:4242 4255 4242
+```
+
+On the same private reverse proxy, forward only WebSocket requests for `/api/terminal/<id>/screen` to `127.0.0.1:4255` and preserve the original Host and Origin. Add the response header `X-Ormos-Screens: 1` to `/api/terminals`. Keep the companion behind the same access controls as the terminal and bind it only to loopback. Remove that header and route to revert to ordinary replay.
 
 ## Contributor verification
 
