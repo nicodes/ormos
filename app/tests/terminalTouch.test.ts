@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { createTouchScroll } from "../src/terminalTouch.ts";
 
 function fixture() {
-  let time = 0, id = 0, momentum = true, canScroll = true;
+  let time = 0, id = 0, settled = 0, momentum = true, canScroll = true;
   const frames = new Map<number, FrameRequestCallback>();
   const travel: number[] = [];
   const touch = createTouchScroll(pixels => { travel.push(pixels); return canScroll; }, {
-    now: () => time, momentum: () => momentum,
+    now: () => time, settle: () => { settled++; }, momentum: () => momentum,
     schedule: callback => { frames.set(++id, callback); return id; },
     cancel: frame => { frames.delete(frame); },
   });
@@ -23,6 +23,7 @@ function fixture() {
     touch.end();
   };
   return { touch, tick, move, flick, travel, frames,
+    settled: () => settled,
     total: () => travel.reduce((sum, pixels) => sum + pixels, 0),
     pause: (elapsed: number) => { time += elapsed; },
     reduce: () => { momentum = false; }, edge: () => { canScroll = false; },
@@ -35,7 +36,8 @@ test("small finger movement is retained and multiple events share one display up
   assert.equal(f.frames.size, 1); assert.equal(f.total(), 0);
   f.tick(); assert.equal(f.total(), 6.75);
   assert.equal(f.frames.size, 0, "holding a finger must not coast");
-  f.pause(120); f.touch.end(); f.tick();
+  f.pause(120); assert.equal(f.settled(), 0);
+  f.touch.end(); f.tick(); assert.equal(f.settled(), 1);
   assert.equal(f.total(), 6.75, "lifting after a pause must not restart scrolling");
 });
 
@@ -43,6 +45,7 @@ test("flicks decelerate after release and are independent of display refresh rat
   const coast = (hz: number) => {
     const f = fixture(); f.flick(); const dragged = f.total();
     for (let i = 0; f.frames.size && i < hz * 2; i++) f.tick(1000 / hz);
+    assert.equal(f.settled(), 1);
     assert.equal(f.frames.size, 0, "momentum must finish promptly");
     assert(f.total() > dragged + 100);
     assert(f.total() < dragged + 700, "limit velocity from unusually fast event bursts");
@@ -59,6 +62,12 @@ test("new touches stop a fling immediately and direction reversals follow the fi
   const stopped = f.total(); f.tick(); assert.equal(f.total(), stopped);
   f.move(120); f.tick(0); assert(f.travel.at(-1)! < 0);
   f.touch.stop(); f.tick(); assert.equal(f.frames.size, 0);
+});
+
+test("reduced motion settles after the last queued drag update", () => {
+  const f = fixture(); f.reduce(); f.touch.start({ x: 0, y: 100 });
+  f.move(80); f.touch.end(); assert.equal(f.settled(), 0);
+  f.tick(); assert.equal(f.total(), 20); assert.equal(f.settled(), 1);
 });
 
 test("edges, reduced motion, suspended frames and disposal stop momentum", () => {
