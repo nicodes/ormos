@@ -87,6 +87,31 @@ finally:
   }
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  await t.test('phone uploads files to the server without touching the shell', async () => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
+    try {
+      await page.goto(origin);
+      await page.locator('.tab .online').first().waitFor();
+      const session = await page.evaluate(() => localStorage.getItem('ormos.activeTerminal'));
+      const pick = async files => {
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Upload files' }).tap();
+        await (await chooser).setFiles(files);
+      };
+      const photo = { name: 'café + 1.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([255, 0, 123]) };
+      await pick([photo, { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) }]);
+      await page.getByText('2 files saved to ~/Uploads', { exact: true }).waitFor();
+      assert.deepEqual(await readFile(path.join(home, 'Uploads', photo.name)), photo.buffer);
+      assert.equal((await readFile(path.join(home, 'Uploads', 'empty.txt'))).length, 0);
+      await pick(photo);
+      await page.getByText('Saved to ~/Uploads/café + 1 (1).jpg', { exact: true }).waitFor();
+      assert.deepEqual(await readFile(path.join(home, 'Uploads', 'café + 1 (1).jpg')), photo.buffer);
+      await page.screenshot({ path: path.join(artifacts, 'phone-upload.png') });
+      await page.getByRole('button', { name: 'Dismiss upload' }).tap();
+      assert.equal(await page.evaluate(() => localStorage.getItem('ormos.activeTerminal')), session);
+      await page.evaluate(id => fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill', id }) }), session);
+    } finally { await page.close(); }
+  });
   await t.test('touch scrollback moves by pixels across row boundaries without changing the PTY grid', async () => {
     const page = await browser.newPage();
     try {

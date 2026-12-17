@@ -134,3 +134,8 @@ button, .header-icon { -webkit-tap-highlight-color: transparent; }
 .saved-editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .terminal-menu .saved-editor-icon { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 10px; border: 0; background: transparent; }
 .saved-editor-save { margin-left: auto; }
+
+.upload-status { position: absolute; z-index: 4; top: 50px; right: 8px; max-width: min(390px, 100% - 16px); display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; background: #111827; border: 1px solid #374151; border-radius: 10px; box-shadow: 0 6px 24px #0006; color: #e5e7eb; font-size: 13px; }
+.upload-status span { white-space: pre-line; overflow-wrap: anywhere; max-height: 30dvh; overflow-y: auto; }
+.upload-status.failed { color: #fca5a5; }
+.upload-status button { padding: 0; width: 32px; height: 32px; flex: none; font-size: 18px; border: 0; }

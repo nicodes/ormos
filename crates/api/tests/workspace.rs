@@ -19,7 +19,7 @@ impl Fixture {
         std::fs::create_dir(&directory).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let config = Config::parse(&[
+        let mut config = Config::parse(&[
             "--port".into(),
             address.port().to_string(),
             "--cwd".into(),
@@ -28,6 +28,7 @@ impl Fixture {
             directory.join("config.json").to_string_lossy().into(),
         ])
         .unwrap();
+        config.home = directory.clone();
         let workspace = Workspace::new(config);
         let app = App::new(workspace.clone());
         let server = tokio::spawn(ormos_api::server::run(
@@ -598,4 +599,118 @@ async fn health_and_refusals_share_the_public_http_contract_in_an_owned_workspac
         })
     );
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn phone_uploads_are_confined_private_and_never_overwrite() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+    let f = Fixture::new().await;
+    let dir = f.directory.join("Uploads");
+    let upload = |name: &str| {
+        f.client
+            .post(format!("{}/api/upload", f.url))
+            .header("origin", &f.url)
+            .query(&[("name", name)])
+            .body("hello")
+    };
+    for name in ["..", ".", "../other", "/tmp/other", "x\\y", "x\ny", ""] {
+        assert_eq!(upload(name).send().await.unwrap().status(), 400);
+    }
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/upload?name=x", f.url))
+            .header("origin", "http://example.test")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let policy = f.directory.join("policy.toml");
+    for rule in [
+        "terminalsDisabled = true",
+        "allowedRoots = ['/no-such-root']",
+    ] {
+        fs::write(&policy, rule).unwrap();
+        assert_eq!(upload("doc").send().await.unwrap().status(), 403);
+    }
+    assert!(!dir.exists());
+    fs::remove_file(policy).unwrap();
+    symlink(&f.directory, &dir).unwrap();
+    assert_eq!(upload("doc").send().await.unwrap().status(), 403);
+    fs::remove_file(&dir).unwrap();
+    let (a, b) = tokio::join!(
+        upload("a.jpg").send(),
+        upload("a.jpg").body("second").send()
+    );
+    assert_eq!(a.unwrap().status(), 200);
+    assert_eq!(b.unwrap().status(), 200);
+    let mut files = ["a.jpg", "a (1).jpg"].map(|name| fs::read_to_string(dir.join(name)).unwrap());
+    files.sort();
+    assert_eq!(files, ["hello", "second"]);
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(dir.join("a.jpg"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    symlink(f.directory.join("outside"), dir.join("link")).unwrap();
+    assert_eq!(upload("link").send().await.unwrap().status(), 200);
+    assert!(!f.directory.join("outside").exists());
+    assert_eq!(fs::read_to_string(dir.join("link (1)")).unwrap(), "hello");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+    f.close().await;
+}
+
+#[tokio::test]
+async fn incomplete_or_oversized_uploads_leave_no_files() {
+    use axum::body::Body;
+    use tower::ServiceExt;
+    let f = Fixture::new().await;
+    let request = || {
+        Request::builder()
+            .method("POST")
+            .uri("/api/upload?name=test")
+            .header("host", f.url.trim_start_matches("http://"))
+            .header("origin", &f.url)
+    };
+    let response = f
+        .app
+        .router()
+        .oneshot(
+            request()
+                .header("content-length", "104857601")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 413);
+    let chunks = futures_util::stream::iter([
+        Ok(bytes::Bytes::from_static(b"partial")),
+        Err(std::io::Error::other("disconnected")),
+    ]);
+    let response = f
+        .app
+        .router()
+        .oneshot(request().body(Body::from_stream(chunks)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        std::fs::read_dir(f.directory.join("Uploads"))
+            .unwrap()
+            .count(),
+        0
+    );
+    f.close().await;
 }
