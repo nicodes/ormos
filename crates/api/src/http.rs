@@ -21,11 +21,13 @@ use std::{
 use tokio::sync::OwnedSemaphorePermit;
 
 mod contract;
+mod upload;
 
 pub struct App {
     pub workspace: Arc<Workspace>,
     pub previews: Arc<Previews>,
     files: Static,
+    uploads: tokio::sync::Semaphore,
 }
 impl App {
     pub fn new(workspace: Arc<Workspace>) -> Arc<Self> {
@@ -33,6 +35,7 @@ impl App {
             previews: Previews::new(workspace.config.clone(), workspace.stop.clone()),
             workspace,
             files: Static::default(),
+            uploads: tokio::sync::Semaphore::new(2),
         })
     }
     pub fn router(self: &Arc<Self>) -> Router {
@@ -172,7 +175,10 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
             return crate::websocket::upgrade(workspace.clone(), id, request).await;
         }
     }
-    if path == "/api/action" || path == "/api/preview" {
+    if matches!(
+        path.as_str(),
+        "/api/action" | "/api/preview" | "/api/upload"
+    ) {
         if method != Method::POST {
             return Ok((
                 axum::http::StatusCode::METHOD_NOT_ALLOWED,
@@ -180,6 +186,9 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
                 Json(json!({"error":"POST only"})),
             )
                 .into_response());
+        }
+        if path == "/api/upload" {
+            return upload::receive(app, request).await;
         }
         let body = std::mem::replace(request.body_mut(), Body::empty());
         let limit = if path == "/api/preview" { 256 } else { 4096 };

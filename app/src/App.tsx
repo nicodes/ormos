@@ -4,6 +4,7 @@ import { readStorage, writeStorage } from "./storage";
 import { bindAppViewport } from "./viewport";
 import PreviewPane from "./PreviewPane";
 import TerminalQuickControls from "./TerminalQuickControls";
+import UploadButton from "./UploadButton";
 import TerminalMenu from "./TerminalMenu";
 import { APIError, request, type TerminalRow } from "./api";
 
@@ -144,6 +145,9 @@ export default function App() {
             </div>}</For>
             <button class="header-icon tab-add" aria-label="New terminal tab" disabled={busy()} onClick={() => void addTerminal()}>+</button>
           </div>
+          </Show>
+          <UploadButton />
+          <Show when={view() === "terminal"}>
           <TerminalMenu enabled={!!active()} keyboard={() => controls.get(active())?.keyboard()} focus={() => controls.get(active())?.focus()} type={data => controls.get(active())?.type(data)} paste={data => controls.get(active())?.paste(data)} />
           </Show>
           </div>

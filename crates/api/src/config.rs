@@ -12,6 +12,7 @@ pub struct Config {
     pub bind: String,
     pub port: u16,
     pub cwd: PathBuf,
+    pub home: PathBuf,
     pub hosts: Vec<String>,
     pub config_file: PathBuf,
     pub version: String,
@@ -91,6 +92,7 @@ impl Config {
             bind,
             port,
             cwd,
+            home,
             hosts,
             config_file,
             version,
@@ -247,8 +249,12 @@ impl Policy {
         if !resolved.is_dir() {
             return Err(invalid("cwd is not a directory"));
         }
+        self.check_root(&resolved)?;
+        Ok(resolved)
+    }
+    pub fn check_root(&self, resolved: &Path) -> Result<()> {
         if self.allowed_roots.is_empty() {
-            return Ok(resolved);
+            return Ok(());
         }
         for root in &self.allowed_roots {
             let path = if root == "~" {
@@ -261,7 +267,7 @@ impl Policy {
             if let Ok(root) = fs::canonicalize(path)
                 && resolved.starts_with(root)
             {
-                return Ok(resolved);
+                return Ok(());
             }
         }
         Err(invalid("cwd is outside the policy's allowed roots"))
