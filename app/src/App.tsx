@@ -45,6 +45,8 @@ export default function App() {
     writeStorage("ormos.view", view());
   };
   const controls = new Map<string, TerminalControls>();
+  let liveScreens = false;
+  const existing = new Set<string>();
   let nextNumber = 1;
   let disposed = false;
   const persist = () => {
@@ -100,11 +102,14 @@ export default function App() {
     const unbindViewport = bindAppViewport();
     void (async () => {
       try {
-        const terminals = await request<{ terminals: TerminalRow[] }>("/api/terminals", undefined, discovery.signal);
+        const terminals = await request<{ terminals: TerminalRow[] }>("/api/terminals", undefined, discovery.signal, headers => {
+          liveScreens = headers.get("X-Ormos-Screens") === "1";
+        });
         if (disposed) return;
         const saved = savedTerminals();
         nextNumber = Math.max(0, ...saved.map(tab => Number(/\d+$/.exec(tab.label)?.[0] ?? 0))) + 1;
         const retained = saved.filter(tab => terminals.terminals.some(row => row.id === tab.id && row.alive));
+        for (const tab of retained) existing.add(tab.id);
         setTabs(retained);
         const previous = readStorage("ormos.activeTerminal");
         setActive(retained.find(tab => tab.id === previous)?.id ?? retained[0]?.id ?? "");
@@ -164,7 +169,7 @@ export default function App() {
             <For each={tabs().map(tab => tab.id)}>{id => <div class="terminal-session" hidden={active() !== id}>
               <Show when={visited().has(id)}>
                 <ErrorBoundary fallback={<div class="empty-message" style={{ height: "100%" }} role="alert"><strong>Terminal unavailable</strong><p>Refresh the page to load the current terminal UI.</p></div>}>
-                <TerminalPane id={id} onError={setError} shifted={() => active() === id && shifted()} clearShift={() => setShifted(false)} onStatus={status => setStatus(id, status)} register={(id, value) => value ? controls.set(id, value) : controls.delete(id)} />
+                <TerminalPane id={id} liveScreens={liveScreens && existing.has(id)} onError={setError} shifted={() => active() === id && shifted()} clearShift={() => setShifted(false)} onStatus={status => setStatus(id, status)} register={(id, value) => value ? controls.set(id, value) : controls.delete(id)} />
                 </ErrorBoundary>
               </Show>
             </div>}</For>

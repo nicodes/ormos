@@ -112,6 +112,52 @@ finally:
       await page.evaluate(id => fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill', id }) }), session);
     } finally { await page.close(); }
   });
+  await t.test('live screen accepts typing through the real socket while history is paused', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      await page.addInitScript(() => localStorage.setItem('ormos.terminalTabs', JSON.stringify([{ id: 'early', label: 'Early' }])));
+      await page.route('**/api/terminals', route => route.fulfill({
+        headers: { 'X-Ormos-Screens': '1' }, json: { terminals: [{ id: 'early', alive: true }] },
+      }));
+      let socket, feed;
+      const inputs = [];
+      const old = Buffer.from('OLD_FRAME\r\n'.repeat(90));
+      const tail = Buffer.from('\x1bcLIVE');
+      const screen = (data, offset) => JSON.stringify({ rows: 24, cols: 40, data, offset });
+      await page.routeWebSocket('**/api/terminal/early/screen', ws => {
+        feed = ws;
+        ws.send(screen('LIVE', old.length + tail.length));
+      });
+      await page.routeWebSocket('**/api/terminal/early/ws*', ws => {
+        socket = ws;
+        ws.onMessage(data => {
+          const message = JSON.parse(String(data));
+          if (message.type === 'input') {
+            inputs.push(message.data);
+            feed.send(screen('LIVE' + message.data, old.length + tail.length + 1));
+          }
+        });
+        ws.send(JSON.stringify({ type: 'replay', offset: 0, reset: true, size: { rows: 24, cols: 40 }, window: 262144 }));
+        ws.send(old);
+      });
+      await page.goto(origin);
+      const live = page.locator('[data-live-screen] .terminal-live-screen');
+      await live.getByText('LIVE', { exact: false }).first().waitFor({ timeout: 5000 });
+      await page.getByRole('toolbar', { name: 'Quick terminal controls' }).getByRole('button', { name: 'Keyboard', exact: true }).tap();
+      await page.keyboard.type('x');
+      await page.waitForFunction(() => document.querySelector('.terminal-live-screen .xterm-screen')?.textContent.includes('LIVEx'), null, { timeout: 5000 });
+      assert.deepEqual(inputs, ['x']);
+      assert.equal(await live.evaluate(node => getComputedStyle(node.parentElement, '::after').content), 'none');
+      socket.send(tail);
+      socket.send(JSON.stringify({ type: 'replay-end' }));
+      await page.waitForTimeout(100);
+      assert(await live.isVisible(), 'The real terminal must catch up to the displayed byte offset');
+      socket.send(Buffer.from('x'));
+      await live.waitFor({ state: 'detached', timeout: 5000 });
+      assert.equal(await page.locator('.xterm').count(), 1);
+      assert.match(await page.locator('.xterm-screen').textContent(), /LIVEx/);
+    } finally { await page.close(); }
+  });
   await t.test('a paced replay shows the latest screen without flashing earlier frames', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {
@@ -1433,4 +1479,55 @@ if (import.meta.hot) import.meta.hot.accept('/message.js', module => { document.
   await frame.getByRole('heading', { name: 'After live reload', exact: true }).waitFor();
   assert.equal(new URL(await page.locator('iframe').getAttribute('src')).port, preview.port, 'Restarting the app must retain its preview route');
   assert.equal(errors.length, 0, errors.join('\n'));
+});
+
+test('screen companion follows the PTY without sending input or exposing earlier frames', { timeout: 15000 }, async t => {
+  const { default: WebSocket, WebSocketServer } = await import('ws');
+  const id = 't_0123456789abcdef';
+  const upstream = await listen((_, res) => res.end(JSON.stringify({ terminals: [{ id, alive: true }] })));
+  const source = new WebSocketServer({ server: upstream });
+  t.after(() => { for (const ws of source.clients) ws.terminate(); source.close(); upstream.close(); });
+  const unused = await listen((_, res) => res.end());
+  const port = unused.address().port;
+  await close(unused);
+  const origin = 'http://127.0.0.1:' + port;
+  const connected = once(source, 'connection');
+  const agent = spawn(process.execPath, ['screen-server.mjs', origin, String(port), String(upstream.address().port)], { stdio: 'ignore' });
+  t.after(() => agent.kill());
+  const [pty, req] = await connected;
+  assert.equal(req.url, '/api/terminal/' + id + '/ws?flow=1&geometry=1');
+  const messages = [];
+  pty.on('message', data => messages.push(JSON.parse(data.toString())));
+  const url = 'ws://127.0.0.1:' + port + '/api/terminal/' + id + '/screen';
+  await assert.rejects(once(new WebSocket(url, { origin: 'https://other.invalid' }), 'open'));
+  const viewer = new WebSocket(url, { origin });
+  t.after(() => viewer.terminate());
+  const frames = [];
+  viewer.on('message', data => frames.push(JSON.parse(data.toString())));
+  await once(viewer, 'open');
+  pty.send(JSON.stringify({ type: 'replay', offset: 100, reset: true, size: { cols: 40, rows: 12 } }));
+  const old = Buffer.from('OLD_FRAME\r\n'.repeat(20));
+  const ack = once(pty, 'message');
+  pty.send(old);
+  await ack;
+  assert.deepEqual(frames, []);
+  pty.send(JSON.stringify({ type: 'size', cols: 50, rows: 15 }));
+  const latest = Buffer.from('\x1bc\x1b[31mPRESENT\x1b[0m\x1b[6n');
+  pty.send(latest);
+  const first = once(viewer, 'message');
+  pty.send(JSON.stringify({ type: 'replay-end' }));
+  await first;
+  assert.equal(frames[0].cols, 50);
+  assert.equal(frames[0].rows, 15);
+  assert.equal(frames[0].offset, 100 + old.length + latest.length);
+  assert.match(frames[0].data, /PRESENT/);
+  assert.doesNotMatch(frames[0].data, /OLD_FRAME/);
+  const update = once(viewer, 'message');
+  pty.send(Buffer.from('!'));
+  await update;
+  assert.match(frames.at(-1).data, /!/);
+  assert.deepEqual(messages, [old.length, latest.length, 1].map(bytes => ({ type: 'ack', bytes })));
+  const closed = once(viewer, 'close');
+  pty.close();
+  await closed;
 });

@@ -85,6 +85,20 @@ Before loading an app, ormos prepares its forwarding route and the browser makes
 
 The terminal uses a blinking light-gray vertical-bar cursor.
 
+## Faster screen restore for long histories
+
+An optional Node.js companion keeps the current screen of each live shell in memory. It uses one read-only viewer slot per shell. The browser can display live updates and send keystrokes while the usual connection reconstructs full scrollback. If the companion is missing or still catching up, normal replay handles the restore. No terminal output is written to browser storage.
+
+Run the companion from a checkout with the same pinned Node.js version as the app and installed dependencies. Supply the exact private workspace origin, a free loopback port and the loopback port of the terminal server.
+
+```sh
+cd app
+npm ci
+node screen-server.mjs https://box.example.ts.net:4242 4255 4242
+```
+
+On the same private reverse proxy, forward only WebSocket requests for `/api/terminal/<id>/screen` to `127.0.0.1:4255` and preserve the original Host and Origin. Add the response header `X-Ormos-Screens: 1` to `/api/terminals`. Keep the companion behind the same access controls as the terminal and bind it only to loopback. Remove that header and route to revert to ordinary replay.
+
 ## Contributor verification
 
 `mise.toml` declares contributor tasks, and `mise.lock` records the pinned tools. The repository uses a pinned Akros release for policy checks and packaging.

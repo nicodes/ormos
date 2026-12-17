@@ -6,6 +6,7 @@ import { request, type TerminalRow } from "./api";
 import { shiftTerminalKey } from "./shiftKey";
 import { createTerminalResize } from "./terminalResize";
 import { createTerminalInput } from "./terminalInput";
+import { openTerminalScreen } from "./terminalScreen";
 import { bindTerminalReplay } from "./terminalReplay";
 import { createTerminalOutput } from "./terminalOutput";
 import { bindTerminalEdits } from "./terminalEdits";
@@ -14,7 +15,7 @@ import { bindTerminalPixelScroll } from "./terminalPixelScroll";
 
 export type TerminalControls = { focus: () => void; keyboard: () => void; type: (data: string) => void; paste: (data: string) => void; scrollToBottom: () => void };
 export default function TerminalPane(props: {
-  id: string; onError: (message: string) => void; onStatus: (status: string) => void;
+  id: string; liveScreens: boolean; onError: (message: string) => void; onStatus: (status: string) => void;
   register: (id: string, controls?: TerminalControls) => void;
   shifted: () => boolean; clearShift: () => void;
 }) {
@@ -26,13 +27,16 @@ export default function TerminalPane(props: {
     let socket: WebSocket | undefined;
     let discovery: AbortController | undefined;
     let replaying = true;
-    const terminal = new Terminal({
-      cursorBlink: true, cursorStyle: "bar", fontSize: 14, scrollback: 100000,
+    const options = {
+      cursorBlink: true, cursorStyle: "bar" as const, fontSize: 14, scrollback: 100000,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       theme: { background: "#0b0f19", foreground: "#d1d5db", cursor: "#d1d5db", selectionBackground: "#374151" },
-    });
+    };
+    const terminal = new Terminal(options);
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(container);
-    const replay = bindTerminalReplay(container, terminal);
+    let screen: ReturnType<typeof openTerminalScreen> | undefined;
+    const closeScreen = () => { screen?.dispose(); screen = undefined; };
+    const replay = bindTerminalReplay(container, terminal, closeScreen);
     const output = createTerminalOutput((data, parsed) => terminal.write(data, parsed), () => terminal.reset(), queueMicrotask, {
       resize: size => terminal.resize(size.cols, size.rows),
       ready: () => { replaying = false; resize.reconnect(); replay.ready(); },
@@ -77,6 +81,7 @@ export default function TerminalPane(props: {
       fit.fit();
       return { cols: terminal.cols, rows: terminal.rows };
     }, size => { touchScroll.stop(); return send({ type: "resize", ...size }); });
+    let handoff: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       clearTimeout(retry);
       const current = ++generation;
@@ -89,9 +94,22 @@ export default function TerminalPane(props: {
       const offset = output.offset();
       if (offset !== undefined) url.searchParams.set("since", String(offset));
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      closeScreen();
+      if (props.liveScreens && terminal.buffer.active.viewportY === terminal.buffer.active.baseY) {
+        const feed = new URL(url);
+        feed.pathname = `/api/terminal/${props.id}/screen`;
+        feed.search = "";
+        screen = openTerminalScreen(container, feed, options, offset);
+      }
       const ws = new WebSocket(url); socket = ws; ws.binaryType = "arraybuffer";
+      const started = performance.now();
       let replayStarted = false;
-      let resumePending = false;
+      let resumePending = false, target = 0;
+      const finish = () => {
+        clearTimeout(handoff);
+        target = 0;
+        output.complete();
+      };
       ws.onmessage = event => {
         if (disposed || current !== generation) return;
         try {
@@ -101,19 +119,28 @@ export default function TerminalPane(props: {
               if (replayStarted) throw new Error("Duplicate terminal replay");
               replayStarted = true; touchScroll.stop();
               // A reconnect with no missed bytes needs no visual transition.
+              if (!message.size) closeScreen();
               resumePending = !!message.size && !message.reset;
-              if (message.size && message.reset) replay.begin(true);
+              if (message.size && message.reset) { replay.begin(true); screen?.enable(); }
               output.begin(message, bytes => {
                 if (!disposed && current === generation && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ack", bytes }));
               });
               transportInput.begin(message.inputWindow);
               props.onStatus("Connected");
             } else if (message.type === "size") output.resize(message);
-            else if (message.type === "replay-end") { resumePending = false; output.complete(); }
-            else if (message.type === "input-ack") transportInput.ack(message.bytes);
+            else if (message.type === "replay-end") {
+              if (resumePending) closeScreen();
+              resumePending = false;
+              // The live screen may already include output generated during
+              // replay. Don't step backwards when handing over to history.
+              target = screen?.freeze() ?? 0;
+              if (target <= (output.offset() ?? 0)) finish();
+              else handoff = setTimeout(finish, 1500);
+            } else if (message.type === "input-ack") transportInput.ack(message.bytes);
           } else if (event.data instanceof ArrayBuffer) {
-            if (resumePending) { resumePending = false; replay.begin(false); }
+            if (resumePending) { resumePending = false; replay.begin(false); screen?.enable(); }
             output.receive(new Uint8Array(event.data));
+            if (target && (output.offset() ?? 0) >= target) finish();
           }
         } catch {
           ws.close(1002, "Invalid terminal stream");
@@ -122,9 +149,12 @@ export default function TerminalPane(props: {
       ws.onclose = () => {
         if (disposed || current !== generation) return;
         touchScroll.stop(); transportInput.disconnect();
-        output.disconnect();
+        clearTimeout(handoff); closeScreen(); output.disconnect();
         replaying = true;
         props.onStatus("Disconnected");
+        // Retry a previously stable connection immediately on phone wake.
+        // Keep the backoff for failed handshakes and repeated disconnects.
+        const stable = replayStarted && performance.now() - started > 5000;
         retry = setTimeout(async () => {
           const controller = new AbortController(); discovery = controller;
           try {
@@ -134,7 +164,7 @@ export default function TerminalPane(props: {
             else { props.onStatus("Exited"); output.complete(); }
           } catch { if (!disposed && current === generation) connect(); }
           finally { if (discovery === controller) discovery = undefined; }
-        }, 1500);
+        }, stable ? 0 : 1500);
       };
     };
     const input = terminal.onData(type);
@@ -148,7 +178,7 @@ export default function TerminalPane(props: {
     connect();
     onCleanup(() => {
       disposed = true; generation++; clearTimeout(retry); discovery?.abort(); observer.disconnect(); resize.dispose(); output.dispose(); transportInput.dispose(); socket?.close();
-      replay.dispose(); touchScroll.dispose();
+      clearTimeout(handoff); closeScreen(); replay.dispose(); touchScroll.dispose();
       textarea.removeEventListener("blur", dismissKeyboard);
       container.removeEventListener("pointerdown", touchPointer, true);
       unbindEdits(); input.dispose(); terminal.dispose(); props.register(props.id);
