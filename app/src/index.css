@@ -139,3 +139,8 @@ button, .header-icon { -webkit-tap-highlight-color: transparent; }
 .upload-status span { white-space: pre-line; overflow-wrap: anywhere; max-height: 30dvh; overflow-y: auto; }
 .upload-status.failed { color: #fca5a5; }
 .upload-status button { padding: 0; width: 32px; height: 32px; flex: none; font-size: 18px; border: 0; }
+
+.terminal-container[data-replay] { position: relative; }
+.terminal-container[data-replay] .xterm { opacity: 0; pointer-events: none; }
+.terminal-container[data-replay="parsing"] .xterm { transform: translateX(-200vw); }
+.terminal-container[data-restoring]::after { content: "Restoring terminal…"; position: absolute; inset: 0; display: grid; place-items: center; color: #9ca3af; font-size: 13px; pointer-events: none; }

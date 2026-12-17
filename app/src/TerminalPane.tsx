@@ -6,6 +6,7 @@ import { request, type TerminalRow } from "./api";
 import { shiftTerminalKey } from "./shiftKey";
 import { createTerminalResize } from "./terminalResize";
 import { createTerminalInput } from "./terminalInput";
+import { bindTerminalReplay } from "./terminalReplay";
 import { createTerminalOutput } from "./terminalOutput";
 import { bindTerminalEdits } from "./terminalEdits";
 import { bindTerminalTouch } from "./terminalTouch";
@@ -31,9 +32,10 @@ export default function TerminalPane(props: {
       theme: { background: "#0b0f19", foreground: "#d1d5db", cursor: "#d1d5db", selectionBackground: "#374151" },
     });
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(container);
+    const replay = bindTerminalReplay(container, terminal);
     const output = createTerminalOutput((data, parsed) => terminal.write(data, parsed), () => terminal.reset(), queueMicrotask, {
       resize: size => terminal.resize(size.cols, size.rows),
-      ready: () => { replaying = false; resize.reconnect(); },
+      ready: () => { replaying = false; resize.reconnect(); replay.ready(); },
     });
     const textarea = terminal.textarea!;
     const touchKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
@@ -89,6 +91,7 @@ export default function TerminalPane(props: {
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(url); socket = ws; ws.binaryType = "arraybuffer";
       let replayStarted = false;
+      let resumePending = false;
       ws.onmessage = event => {
         if (disposed || current !== generation) return;
         try {
@@ -97,15 +100,19 @@ export default function TerminalPane(props: {
             if (message.type === "replay") {
               if (replayStarted) throw new Error("Duplicate terminal replay");
               replayStarted = true; touchScroll.stop();
+              // A reconnect with no missed bytes needs no visual transition.
+              resumePending = !!message.size && !message.reset;
+              if (message.size && message.reset) replay.begin(true);
               output.begin(message, bytes => {
                 if (!disposed && current === generation && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ack", bytes }));
               });
               transportInput.begin(message.inputWindow);
               props.onStatus("Connected");
             } else if (message.type === "size") output.resize(message);
-            else if (message.type === "replay-end") output.complete();
+            else if (message.type === "replay-end") { resumePending = false; output.complete(); }
             else if (message.type === "input-ack") transportInput.ack(message.bytes);
           } else if (event.data instanceof ArrayBuffer) {
+            if (resumePending) { resumePending = false; replay.begin(false); }
             output.receive(new Uint8Array(event.data));
           }
         } catch {
@@ -124,7 +131,7 @@ export default function TerminalPane(props: {
             const rows = (await request<{ terminals: TerminalRow[] }>("/api/terminals", undefined, controller.signal)).terminals;
             if (disposed || current !== generation) return;
             if (rows.some(row => row.id === props.id && row.alive)) connect();
-            else props.onStatus("Exited");
+            else { props.onStatus("Exited"); output.complete(); }
           } catch { if (!disposed && current === generation) connect(); }
           finally { if (discovery === controller) discovery = undefined; }
         }, 1500);
@@ -141,7 +148,7 @@ export default function TerminalPane(props: {
     connect();
     onCleanup(() => {
       disposed = true; generation++; clearTimeout(retry); discovery?.abort(); observer.disconnect(); resize.dispose(); output.dispose(); transportInput.dispose(); socket?.close();
-      touchScroll.dispose();
+      replay.dispose(); touchScroll.dispose();
       textarea.removeEventListener("blur", dismissKeyboard);
       container.removeEventListener("pointerdown", touchPointer, true);
       unbindEdits(); input.dispose(); terminal.dispose(); props.register(props.id);

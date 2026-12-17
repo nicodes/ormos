@@ -1,52 +1,70 @@
 import type { IBufferCell, Terminal } from "@xterm/xterm";
 
-// xterm's public scroll API accepts whole rows. Keep its buffer at the row
-// above a pixel position, translate the screen by the remaining pixels, and
-// draw one extra row so the bottom edge stays filled. This adapter targets the
-// pinned DOM renderer; it never changes the terminal/PTY grid or buffer data.
+// xterm redraws the entire viewport on a whole-row scroll. Move its existing
+// rows with the finger and draw only the exposed edge. Rebase periodically
+// and at rest so xterm still owns the scrollbar, selection and live position.
 export function bindTerminalPixelScroll(terminal: Terminal) {
   const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen");
   const rows = screen?.querySelector<HTMLElement>(".xterm-rows");
-  let extra: HTMLElement | undefined;
-  let extraRow = -1;
-  let position: number | undefined, height = 0, expectedRow = 0, renderedRow = terminal.buffer.active.viewportY;
-  let ownScroll = false;
+  const edge = new Map<number, HTMLElement>();
+  let position: number | undefined, height = 0, width = 0;
+  let renderedRow = terminal.buffer.active.viewportY;
+  let anchor = renderedRow;
+  const clear = () => {
+    for (const element of edge.values()) element.remove();
+    edge.clear();
+    screen?.style.removeProperty("transform");
+  };
   const reset = () => {
     position = undefined;
-    extra?.remove(); extra = undefined;
-    if (screen) screen.style.removeProperty("transform");
+    clear();
   };
-  const paint = (refresh = false) => {
+  const paint = () => {
     if (!screen || !rows || position === undefined) return;
     const buffer = terminal.buffer.active;
     if (buffer.type !== "normal" || terminal.modes.mouseTrackingMode !== "none") { reset(); return; }
-    // Apply row changes and the pixel offset in the same paint. Updating the
-    // transform before xterm renders its new rows causes a backwards flash.
-    if (renderedRow !== expectedRow) return;
-    const offset = position - expectedRow * height;
-    if (offset < 0.001) {
-      screen.style.removeProperty("transform"); extra?.remove(); extra = undefined;
-      return;
-    }
+    const offset = position - renderedRow * height;
+    if (Math.abs(offset) < 0.001) { clear(); return; }
+    // A very large drag will be rendered by xterm on its next frame. Never
+    // manufacture a screenful of spans to cover a single skipped frame.
+    if (Math.abs(offset) > 12 * height) return;
     const template = rows.firstElementChild as HTMLElement | null;
     if (!template) return;
-    if (!extra) {
-      extra = template.cloneNode(false) as HTMLElement;
+    const start = renderedRow + (offset < 0 ? Math.floor(offset / height) : terminal.rows);
+    const end = renderedRow + (offset < 0 ? 0 : terminal.rows + Math.ceil(offset / height));
+    for (const [index, element] of edge) {
+      if (index < start || index >= end) { element.remove(); edge.delete(index); }
+    }
+    for (let index = start; index < end; index++) {
+      if (edge.has(index)) continue;
+      const line = buffer.getLine(index);
+      if (!line) continue;
+      const extra = template.cloneNode(false) as HTMLElement;
       extra.classList.add("terminal-overscan-row");
       extra.setAttribute("aria-hidden", "true");
-      rows.append(extra);
-      extraRow = -1;
-    }
-    if (refresh || extraRow !== expectedRow) {
-      extra.style.cssText = template.style.cssText;
-      const line = buffer.getLine(expectedRow + terminal.rows);
-      const fragment = document.createDocumentFragment();
-      const width = screen.getBoundingClientRect().width / terminal.cols;
-      for (let column = 0; line && column < terminal.cols; column++) {
-        const cell = line.getCell(column);
-        if (!cell || !cell.getWidth()) continue;
+      extra.style.position = "absolute";
+      extra.style.top = `${(index - renderedRow) * height}px`;
+      const scratch = buffer.getNullCell();
+      let plain = "";
+      const flush = () => {
+        if (!plain) return;
         const span = document.createElement("span");
-        span.textContent = cell.isInvisible() ? " " : cell.getChars() || " ";
+        span.textContent = plain;
+        span.style.width = `${plain.length * width}px`;
+        extra.append(span);
+        plain = "";
+      };
+      for (let column = 0; column < terminal.cols; column++) {
+        const cell = line.getCell(column, scratch);
+        if (!cell || !cell.getWidth()) continue;
+        const text = cell.isInvisible() ? " " : cell.getChars() || " ";
+        if (cell.isAttributeDefault() && cell.getWidth() === 1 && text.length === 1 && text.charCodeAt(0) < 128) {
+          plain += text;
+          continue;
+        }
+        flush();
+        const span = document.createElement("span");
+        span.textContent = text;
         span.style.width = `${cell.getWidth() * width}px`;
         if (cell.isBold()) span.classList.add("xterm-bold");
         if (cell.isItalic()) span.classList.add("xterm-italic");
@@ -55,38 +73,52 @@ export function bindTerminalPixelScroll(terminal: Terminal) {
         if (decorations.length) span.style.textDecorationLine = decorations.join(" ");
         color(span, cell, "fg", !!cell.isInverse(), terminal);
         color(span, cell, "bg", !!cell.isInverse(), terminal);
-        fragment.append(span);
+        extra.append(span);
       }
-      extra.replaceChildren(fragment);
-      extraRow = expectedRow;
+      flush();
+      rows.append(extra);
+      edge.set(index, extra);
     }
-    screen.style.transform = `translateY(${-offset}px)`;
+    screen.style.transform = `translate3d(0, ${-offset}px, 0)`;
   };
-  const render = terminal.onRender(() => { renderedRow = terminal.buffer.active.viewportY; paint(true); });
-  const resize = terminal.onResize(reset);
-  const change = terminal.onScroll(row => {
-    if (!ownScroll && row !== expectedRow) reset();
+  const commit = () => {
+    if (position === undefined) return;
+    const target = Math.floor(position / height + 1e-9);
+    if (terminal.buffer.active.viewportY === target) return;
+    anchor = target;
+    terminal.scrollToLine(target);
+  };
+  const render = terminal.onRender(() => {
+    renderedRow = terminal.buffer.active.viewportY;
+    if (position === undefined) return;
+    clear();
+    paint();
   });
+  const resize = terminal.onResize(reset);
+  const change = terminal.onScroll(row => { if (row !== anchor) reset(); });
   return {
     scroll(pixels: number, lineHeight: number) {
       if (!screen || !rows || !lineHeight) return false;
       const buffer = terminal.buffer.active;
       if (position === undefined || height !== lineHeight) {
-        height = lineHeight; position = buffer.viewportY * height;
+        height = lineHeight;
+        anchor = buffer.viewportY;
+        position = anchor * height;
+        width = parseFloat(screen.style.width) / terminal.cols;
       }
-      const next = Math.max(0, Math.min(buffer.baseY * height, position + pixels));
+      const bottom = buffer.baseY * height;
+      const next = Math.max(0, Math.min(bottom, position + pixels));
       const moved = next !== position;
       position = next;
-      // Multiplying and dividing fractional cell heights can land just below
-      // an integer (for example 7 * (590 / 43) / (590 / 43)). Keep exact row
-      // boundaries stable without rounding away meaningful pixel movement.
-      expectedRow = Math.floor(position / height + 1e-9);
-      ownScroll = true;
-      try { terminal.scrollToLine(expectedRow); } finally { ownScroll = false; }
+      // Leave follow mode immediately so incoming output cannot move the
+      // history under a finger. At the bottom, resume following immediately.
+      if (buffer.viewportY === buffer.baseY || next === bottom || next === 0 ||
+          Math.abs(next - buffer.viewportY * height) >= 6 * height) commit();
       paint();
       return moved;
     },
-    reset,
+    commit,
+    reset() { commit(); reset(); },
     dispose() { reset(); render.dispose(); resize.dispose(); change.dispose(); },
   };
 }

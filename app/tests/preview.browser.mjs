@@ -25,7 +25,7 @@ const app = title => listen((req, res) => {
 const close = server => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 
 // Uses the already-built release binary. Tests own ephemeral app ports and PTYs.
-test('isolated localhost previews retain navigation, terminal state and scrolling', { timeout: 90000 }, async t => {
+test('isolated localhost previews retain navigation, terminal state and scrolling', { timeout: 210000 }, async t => {
   assert(process.env.ORMOS_TEST_CLI_BINARY, 'Set ORMOS_TEST_CLI_BINARY to a built ormos executable.');
   const home = await mkdtemp(path.join(tmpdir(), 'ormos-direct-'));
   const artifacts = process.env.ORMOS_TEST_ARTIFACTS || home;
@@ -112,6 +112,49 @@ finally:
       await page.evaluate(id => fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill', id }) }), session);
     } finally { await page.close(); }
   });
+  await t.test('a paced replay shows the latest screen without flashing earlier frames', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      await page.addInitScript(() => {
+        localStorage.setItem('ormos.terminalTabs', JSON.stringify([{ id: 'paced', label: 'Paced' }]));
+        window.paintedHistory = false;
+        const sample = () => {
+          const term = document.querySelector('.xterm');
+          if (term && getComputedStyle(term).opacity === '1') {
+            const text = term.querySelector('.xterm-screen').textContent;
+            if (text.includes('OLD_FRAME')) window.paintedHistory = true;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+      await page.route('**/api/terminals', route => route.fulfill({ json: { terminals: [{ id: 'paced', alive: true }] } }));
+      let socket, received = 0;
+      await page.routeWebSocket('**/api/terminal/paced/ws*', ws => {
+        socket = ws;
+        ws.onMessage(data => {
+          const msg = JSON.parse(String(data));
+          if (msg.type === 'ack') received += msg.bytes;
+        });
+        ws.send(JSON.stringify({ type: 'replay', offset: received, reset: received === 0, size: { rows: 24, cols: 40 }, window: 262144 }));
+        ws.send(Buffer.from('OLD_FRAME\r\n'.repeat(90)));
+      });
+      await page.goto(origin);
+      const visible = () => page.waitForFunction(() => {
+        const node = document.querySelector('.xterm');
+        return node && getComputedStyle(node).opacity === '1' && node.querySelector('.xterm-screen').textContent.includes('NEWEST_FRAME');
+      }, null, { timeout: 5000 });
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await page.locator('.terminal-container[data-restoring]').waitFor({ state: 'attached', timeout: 5000 });
+        assert(received >= 90 * 'OLD_FRAME\r\n'.length * attempt, 'Hidden replay must return parser credits');
+        socket.send(Buffer.from('\x1bcNEWEST_FRAME'));
+        socket.send(JSON.stringify({ type: 'replay-end' }));
+        await visible();
+        assert.equal(await page.evaluate(() => window.paintedHistory), false);
+        if (attempt === 1) await socket.close();
+      }
+    } finally { await page.close(); }
+  });
   await t.test('touch scrollback moves by pixels across row boundaries without changing the PTY grid', async () => {
     const page = await browser.newPage();
     try {
@@ -132,17 +175,25 @@ finally:
         const height = screen.getBoundingClientRect().height / terminal.rows;
         const samples = [];
         let expected = 20 * height;
-        for (const pixels of [1, 1, 1, height - 2, 1, -1, -height, -0.5]) {
+        for (const pixels of [1, 1, 1, height - 2, 1, -1, -height, -0.5, -3 * height, 3 * height]) {
           adapter.scroll(pixels, height); expected += pixels; await frame();
           const offset = screen.style.transform ? -new DOMMatrixReadOnly(getComputedStyle(screen).transform).m42 : 0;
           const actual = terminal.buffer.active.viewportY * height + offset;
-          const extra = terminal.element.querySelector('.terminal-overscan-row');
-          samples.push({ expected, actual, filledEdge: !offset || extra?.textContent.trimEnd() === terminal.buffer.active.getLine(terminal.buffer.active.viewportY + terminal.rows).translateToString(true) });
+          const edge = [...terminal.element.querySelectorAll('.terminal-overscan-row')];
+          const first = terminal.buffer.active.viewportY + (offset < 0 ? Math.floor(offset / height) : terminal.rows);
+          const filledEdge = Array.from({ length: Math.ceil(Math.abs(offset) / height) }, (_, index) => {
+            const row = first + index;
+            return edge.some(node => node.textContent.trimEnd() === terminal.buffer.active.getLine(row).translateToString(true)
+              && Math.abs(parseFloat(node.style.top) - (row - terminal.buffer.active.viewportY) * height) < 0.01);
+          }).every(Boolean);
+          samples.push({ expected, actual, filledEdge });
         }
         const extra = terminal.element.querySelector('.terminal-overscan-row');
         const colorsPreserved = extra.querySelector('.xterm-fg-1') !== null;
         const wideCell = [...extra.querySelectorAll('span')].find(span => span.textContent === '界');
         const wideCellPreserved = Math.abs(parseFloat(wideCell.style.width) - screen.getBoundingClientRect().width / terminal.cols * 2) < 0.01;
+        // Let the adapter settle against the public scrollbar before live output.
+        adapter.commit(); await frame();
         const beforeOutput = screen.style.transform;
         await write('LIVE_OUTPUT\r\n'); await frame();
         const liveOutputPreservedOffset = screen.style.transform === beforeOutput;
@@ -162,8 +213,18 @@ finally:
           adapter.scroll(0, fractionalHeight); await frame();
           fractionalGridStable &&= terminal.buffer.active.viewportY === row && !screen.style.transform;
         }
+        terminal.scrollToLine(30); await frame(); adapter.reset();
+        let redraws = 0;
+        const listener = terminal.onRender(() => redraws++);
+        for (let i = 0; i < 12; i++) {
+          adapter.scroll(height, height);
+          await new Promise(requestAnimationFrame);
+        }
+        adapter.commit(); await frame();
+        const boundedRedraws = redraws <= 4 && terminal.buffer.active.viewportY === 42;
+        listener.dispose();
         adapter.dispose(); terminal.dispose();
-        return { samples, colorsPreserved, wideCellPreserved, liveOutputPreservedOffset, gridUnchanged, bottomCleared, resizeCleared, alternateCleared, fractionalGridStable };
+        return { samples, boundedRedraws, colorsPreserved, wideCellPreserved, liveOutputPreservedOffset, gridUnchanged, bottomCleared, resizeCleared, alternateCleared, fractionalGridStable };
       });
       for (const sample of result.samples) {
         assert(Math.abs(sample.expected - sample.actual) < 0.01, JSON.stringify(sample));
@@ -893,16 +954,23 @@ print('PAINT_FINISHED', flush=True)
           await page.emulateMedia({ reducedMotion: 'reduce' });
           const session = await context.newCDPSession(page);
           try {
+            // xterm may rebase its rows between any two frames. Measure the
+            // line the reader sees, including both layout and translation.
+            const marker = page.locator('.xterm-rows > div').filter({ hasText: 'SCROLL_ROW_0190' });
+            const lineY = () => marker.evaluate(node => node.getBoundingClientRect().top);
+            const initial = await lineY();
             await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 25 }] });
-            await page.waitForFunction(() => !!document.querySelector('.xterm-screen').style.transform);
-            const before = await page.locator('.xterm-screen').evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42);
-            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 27 }] });
-            await page.waitForFunction(before => Math.abs(new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.xterm-screen')).transform).m42 - before - 2) < 0.01, before);
+            for (const distance of [25, 27]) {
+              await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + distance }] });
+              await page.waitForFunction(expected => {
+                const row = [...document.querySelectorAll('.xterm-rows > div')].find(row => row.textContent.includes('SCROLL_ROW_0190'));
+                return row && Math.abs(row.getBoundingClientRect().top - expected) < 0.01;
+              }, initial + distance);
+            }
             await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-            const offset = await page.locator('.xterm-screen').evaluate(node => node.style.transform);
+            const offset = await lineY();
             await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            assert.equal(await page.locator('.xterm-screen').evaluate(node => node.style.transform), offset, 'Catching a fling must preserve its fractional position');
+            assert.equal(await lineY(), offset, 'Catching a fling must preserve its fractional position');
             await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
             await page.screenshot({ path: path.join(artifacts, 'phone-fractional-scroll.png') });
           } finally { await session.detach(); }

@@ -12,6 +12,7 @@ export function createTouchScroll(
     cancel?: (frame: number) => void;
     now?: () => number;
     momentum?: () => boolean;
+    settle?: () => void;
   } = {},
 ) {
   const schedule = options.schedule ?? requestAnimationFrame;
@@ -42,7 +43,10 @@ export function createTouchScroll(
       velocity *= decay;
     }
     if (pixels && !scroll(pixels, point)) velocity = 0;
-    if (!gesture && Math.abs(velocity) >= 0.02) request();
+    if (!gesture) {
+      if (Math.abs(velocity) >= 0.02) request();
+      else options.settle?.();
+    }
   };
   return {
     start(next: Point) {
@@ -75,7 +79,8 @@ export function createTouchScroll(
       if (!gesture || disposed) return;
       if (!gesture.scrolling || now() - lastMove > 80 || !momentum()) velocity = 0;
       gesture = undefined; lastFrame = now();
-      if (pending || Math.abs(velocity) >= 0.02) request();
+      if (frame !== undefined || Math.abs(velocity) >= 0.02) request();
+      else options.settle?.();
     },
     stop,
     dispose() { stop(); disposed = true; },
@@ -105,7 +110,7 @@ export function bindTerminalTouch(container: HTMLElement, terminal: Terminal, pi
       return pixelScroll.scroll(pixels, lineHeight);
     }
     return true;
-  }, { momentum: () => !reducedMotion.matches });
+  }, { momentum: () => !reducedMotion.matches, settle: pixelScroll.commit });
   const cancel = () => { identifier = undefined; remainder = 0; scroll.stop(); };
   const stop = () => { cancel(); pixelScroll.reset(); };
   const pointer = (event: PointerEvent) => {
