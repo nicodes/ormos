@@ -91,6 +91,17 @@ impl Workspace {
                 let mut state = workspace.state.lock().unwrap();
                 state.starting -= 1;
                 if let Ok(t) = &terminal {
+                    // Allocate once, under the registration lock, so closing a
+                    // sibling never renumbers surviving shells on other devices.
+                    let used: Vec<_> = state
+                        .terminals
+                        .values()
+                        .map(|t| t.info())
+                        .filter(|info| info.alive)
+                        .map(|info| info.number)
+                        .collect();
+                    let number = (1..).find(|n| !used.contains(n)).unwrap();
+                    t.set_number(number);
                     state.terminals.insert(t.info().id, t.clone());
                 }
                 state.closing

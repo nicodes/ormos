@@ -1,4 +1,4 @@
-import { createSignal, ErrorBoundary, lazy, For, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createSignal, ErrorBoundary, lazy, For, onCleanup, onMount, Show } from "solid-js";
 import type { TerminalControls } from "./TerminalPane";
 import { readStorage, writeStorage } from "./storage";
 import { bindAppViewport } from "./viewport";
@@ -16,7 +16,7 @@ function savedTerminals(): TerminalTab[] {
   try {
     const rows = JSON.parse(readStorage("ormos.terminalTabs") ?? "null");
     if (Array.isArray(rows) && rows.every(row => row && typeof row.id === "string" && typeof row.label === "string")) return [...new Map<string, TerminalTab>(rows.map(row => [row.id, { id: row.id, label: row.label.slice(0, 24) }])).values()];
-  } catch { /* start with a fresh terminal if stored state is invalid */ }
+  } catch { /* the server still knows which shells are live */ }
   const old = readStorage("ormos.terminal");
   return old ? [{ id: old, label: "Terminal 1" }] : [];
 }
@@ -24,6 +24,7 @@ function savedTerminals(): TerminalTab[] {
 export default function App() {
   const [tabs, setTabs] = createSignal<TerminalTab[]>([]);
   const [active, setActive] = createSignal("");
+  let tabbar: HTMLDivElement | undefined;
   const [editing, setEditing] = createSignal("");
   const [draftName, setDraftName] = createSignal("");
   const [statuses, setStatuses] = createSignal<Record<string, string>>({});
@@ -33,6 +34,11 @@ export default function App() {
   const [busy, setBusy] = createSignal(true);
   const [view, setView] = createSignal<"terminal" | "preview">(readStorage("ormos.view") === "preview" ? "preview" : "terminal");
   const [headerMount, setHeaderMount] = createSignal<HTMLDivElement>();
+  createEffect(() => {
+    if (view() === "terminal" && active()) {
+      queueMicrotask(() => tabbar?.querySelector(".selected")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    }
+  });
   const switchView = () => {
     saveName();
     setShifted(false);
@@ -40,14 +46,19 @@ export default function App() {
     if (view() === "terminal") {
       preloadTerminal();
       if (active()) setVisited(previous => new Set([...previous, active()]));
-      else void addTerminal();
+      void refresh(!active());
     }
     writeStorage("ormos.view", view());
   };
   const controls = new Map<string, TerminalControls>();
   let liveScreens = false;
   const existing = new Set<string>();
-  let nextNumber = 1;
+  let sharedTabs = false;
+  let initialized = false;
+  let revision = 0;
+  let pending = 0;
+  let discovery: AbortController | undefined;
+  const legacy = new Map(savedTerminals().map(tab => [tab.id, tab.label]));
   let disposed = false;
   const persist = () => {
     writeStorage("ormos.terminalTabs", JSON.stringify(tabs()));
@@ -56,31 +67,51 @@ export default function App() {
   const rename = (tab: TerminalTab) => {
     setDraftName(tab.label); setEditing(tab.id);
   };
+  // Ignore a list request started before a local mutation, and never let
+  // a background refresh replace the input in the middle of a rename.
+  const shareName = async (id: string, label: string, ifUnset = false) => {
+    revision++; pending++;
+    try {
+      const row = await request<{ label: string }>("/api/terminal-label", { id, label, ifUnset });
+      if (!disposed && !editing() && tabs().some(tab => tab.id === id && tab.label === label && label !== row.label)) {
+        setTabs(rows => rows.map(tab => tab.id === id ? { id, label: row.label } : tab));
+        persist();
+      }
+    } catch (e) {
+      if (!disposed && !(e instanceof APIError && [404, 410].includes(e.status))) setError(String(e));
+    } finally { pending--; }
+  };
   const saveName = () => {
     const id = editing(); if (!id) return;
     const label = draftName().trim().slice(0, 24); setEditing("");
-    if (label) setTabs(rows => rows.map(tab => tab.id === id ? { ...tab, label } : tab));
+    if (!label || tabs().find(tab => tab.id === id)?.label === label) return;
+    setTabs(rows => rows.map(tab => tab.id === id ? { id, label } : tab));
     persist();
+    if (sharedTabs) void shareName(id, label);
   };
   const select = (id: string) => { saveName(); setShifted(false); if (view() === "terminal" && id) setVisited(previous => new Set([...previous, id])); setActive(id); persist(); };
-  const addTerminal = async () => {
+  const addTerminal = async (automatic = false) => {
     if (busy()) return;
-    setBusy(true); setError("");
+    revision++; setBusy(true); setError("");
     try {
       // Omit cwd: the server opens new tabs in the user's home by default.
-      const row = await request<{ id: string }>("/api/action", { action: "open" });
+      const row = await request<TerminalRow>("/api/action", {
+        action: "open", ...(automatic && sharedTabs ? { ifEmpty: true } : {}),
+      });
       if (disposed) return;
-      setTabs(rows => [...rows, { id: row.id, label: `Terminal ${nextNumber++}` }]); select(row.id);
+      const label = row.label || `Terminal ${row.number ?? tabs().length + 1}`;
+      setTabs(rows => [...rows, { id: row.id, label }]); select(row.id);
     } catch (e) { if (!disposed) setError(String(e)); }
     finally { if (!disposed) setBusy(false); }
   };
   const closeTerminal = async (id: string) => {
-    saveName();
+    if (busy()) return;
+    saveName(); revision++; setBusy(true);
     try {
       await request("/api/action", { action: "kill", id });
     } catch (e) {
       if (!(e instanceof APIError && e.status === 404)) { setError(String(e)); return; }
-    }
+    } finally { setBusy(false); }
     if (disposed) return;
     const rows = tabs(); const index = rows.findIndex(tab => tab.id === id);
     setTabs(rows.filter(tab => tab.id !== id));
@@ -88,37 +119,83 @@ export default function App() {
     if (active() === id) select(tabs()[Math.max(0, index - 1)]?.id ?? "");
     setStatuses(previous => { const next = { ...previous }; delete next[id]; return next; });
     persist();
-    if (!tabs().length) await addTerminal();
+    if (!tabs().length) await refresh(true);
   };
   const setStatus = (id: string, status: string) => {
     setStatuses(previous => ({ ...previous, [id]: status }));
     if (id === active() && status !== "Connected") setShifted(false);
   };
-  onMount(() => {
-    // Start terminal code and session discovery together; preview-only loads
-    // defer both rendering and this download until the view is requested.
-    if (view() === "terminal") preloadTerminal();
-    const discovery = new AbortController();
-    const unbindViewport = bindAppViewport();
-    void (async () => {
-      try {
-        const terminals = await request<{ terminals: TerminalRow[] }>("/api/terminals", undefined, discovery.signal, headers => {
-          liveScreens = headers.get("X-Ormos-Screens") === "1";
+  const refresh = async (ensureTab = false) => {
+    if (disposed || (initialized && (busy() || (!ensureTab && (pending || editing()))))) return;
+    if (discovery && !ensureTab) return;
+    discovery?.abort();
+    const controller = new AbortController();
+    discovery = controller;
+    const atStart = revision;
+    try {
+      const result = await request<{ terminals: TerminalRow[]; sharedTabs?: boolean }>("/api/terminals", undefined, controller.signal, headers => {
+        liveScreens = headers.get("X-Ormos-Screens") === "1";
+      });
+      if (disposed || controller.signal.aborted || revision !== atStart || editing()) return;
+      sharedTabs = !!result.sharedTabs;
+      const previous = tabs();
+      const names = new Map<string, string>();
+      const rows = result.terminals.filter(row => row.alive).map((row, index) => {
+        const old = previous.find(tab => tab.id === row.id);
+        const saved = legacy.get(row.id);
+        const local = !sharedTabs ? old?.label ?? saved : undefined;
+        // Only import custom names from the pre-sharing UI. Two devices may
+        // race here, so the server handles first-write-only atomically.
+        if (!initialized && sharedTabs && !row.label && saved && !/^Terminal [0-9]+$/.test(saved)) {
+          names.set(row.id, saved);
+        }
+        const label = row.label || names.get(row.id) || local || `Terminal ${row.number ?? index + 1}`;
+        if (!old) existing.add(row.id);
+        return old?.label === label ? old : { id: row.id, label };
+      });
+      if (initialized && rows.length === previous.length && rows.every((row, i) => row === previous[i]) && !ensureTab) return;
+      const preferred = initialized ? active() : readStorage("ormos.activeTerminal");
+      const next = rows.find(tab => tab.id === preferred)?.id ?? rows.at(-1)?.id ?? "";
+      const live = new Set(rows.map(tab => tab.id));
+      for (const id of existing) if (!live.has(id)) existing.delete(id);
+      const open = !initialized || ensureTab;
+      initialized = true;
+      batch(() => {
+        setTabs(rows);
+        if (next !== active()) setShifted(false);
+        setActive(next);
+        setVisited(previous => {
+          const retained = new Set([...previous].filter(id => live.has(id)));
+          if (view() === "terminal" && next) retained.add(next);
+          return retained;
         });
-        if (disposed) return;
-        const saved = savedTerminals();
-        nextNumber = Math.max(0, ...saved.map(tab => Number(/\d+$/.exec(tab.label)?.[0] ?? 0))) + 1;
-        const retained = saved.filter(tab => terminals.terminals.some(row => row.id === tab.id && row.alive));
-        for (const tab of retained) existing.add(tab.id);
-        setTabs(retained);
-        const previous = readStorage("ormos.activeTerminal");
-        setActive(retained.find(tab => tab.id === previous)?.id ?? retained[0]?.id ?? "");
-        setVisited(new Set(view() === "terminal" && active() ? [active()] : []));
+        setStatuses(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => live.has(id))));
         setBusy(false);
-        if (!retained.length && view() === "terminal") await addTerminal(); else persist();
-      } catch (e) { if (!disposed) { setError(String(e)); setBusy(false); } }
-    })();
-    onCleanup(() => { disposed = true; discovery.abort(); unbindViewport(); });
+      });
+      persist();
+      for (const [id, label] of names) void shareName(id, label, true);
+      if (open && !next && view() === "terminal") await addTerminal(true);
+    } catch (e) {
+      if (!disposed && !controller.signal.aborted && (!initialized || ensureTab)) {
+        setError(String(e)); setBusy(false);
+      }
+    } finally { if (discovery === controller) discovery = undefined; }
+  };
+  onMount(() => {
+    if (view() === "terminal") preloadTerminal();
+    const unbindViewport = bindAppViewport();
+    const sync = () => { if (!document.hidden && view() === "terminal") void refresh(); };
+    void refresh();
+    const timer = setInterval(sync, 3000);
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("pageshow", sync);
+    onCleanup(() => {
+      disposed = true; discovery?.abort(); unbindViewport(); clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("pageshow", sync);
+    });
   });
   return (
     <main class="app">
@@ -134,7 +211,7 @@ export default function App() {
           <div class="header-controls">
           <div class="terminal-toolbar" hidden={view() !== "terminal"}>
           <Show when={view() === "terminal"}>
-          <div class="tabbar" role="tablist" aria-label="Terminal tabs">
+          <div ref={tabbar} class="tabbar" role="tablist" aria-label="Terminal tabs">
             <For each={tabs()}>{tab => <div class="tab" classList={{ selected: active() === tab.id }} role={active() === tab.id ? "tab" : undefined} aria-selected={active() === tab.id ? true : undefined}>
               <Show when={active() === tab.id} fallback={<button class="tab-title" role="tab" aria-selected={false} title={statuses()[tab.id] ?? "Connecting"} onClick={() => select(tab.id)}>
                 <i class="status-dot" classList={{ online: statuses()[tab.id] === "Connected", exited: statuses()[tab.id] === "Exited" }} />{tab.label}
@@ -146,7 +223,7 @@ export default function App() {
                   </span>
                 </div>
               </Show>
-              <button class="header-icon tab-close" classList={{ "inactive-close": active() !== tab.id }} aria-hidden={active() !== tab.id} tabindex={active() === tab.id ? 0 : -1} disabled={active() !== tab.id} aria-label={`Close ${tab.label}`} onClick={() => void closeTerminal(tab.id)}>×</button>
+              <button class="header-icon tab-close" classList={{ "inactive-close": active() !== tab.id }} aria-hidden={active() !== tab.id} tabindex={active() === tab.id ? 0 : -1} disabled={active() !== tab.id} title="End this shell on all devices" aria-label={`Close ${tab.label}`} onClick={() => void closeTerminal(tab.id)}>×</button>
             </div>}</For>
             <button class="header-icon tab-add" aria-label="New terminal tab" disabled={busy()} onClick={() => void addTerminal()}>+</button>
           </div>
@@ -166,6 +243,9 @@ export default function App() {
           <section class="pane terminal-pane" aria-label="Terminal" aria-hidden={view() !== "terminal"} inert={view() !== "terminal"}>
           <div id="terminal-content" class="pane-content">
           <div class="terminal-stack">
+            <Show when={!busy() && !tabs().length}>
+              <div class="empty-message" style={{ height: "100%" }}>No live terminals. Tap + to start one.</div>
+            </Show>
             <For each={tabs().map(tab => tab.id)}>{id => <div class="terminal-session" hidden={active() !== id}>
               <Show when={visited().has(id)}>
                 <ErrorBoundary fallback={<div class="empty-message" style={{ height: "100%" }} role="alert"><strong>Terminal unavailable</strong><p>Refresh the page to load the current terminal UI.</p></div>}>

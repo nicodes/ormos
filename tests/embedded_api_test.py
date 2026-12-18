@@ -1,4 +1,5 @@
 """Exercise the embedded native API from a release archive, with owned PTYs only."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -40,10 +41,25 @@ with tempfile.TemporaryDirectory(prefix="ormos-native-smoke-") as directory:
                 assert time.monotonic() < deadline, "embedded API readiness timed out"
                 time.sleep(0.05)
         assert report["v"] == 1 and report["terminals"] == 0
-        opened = request("/api/action", {"action": "open", "shell": "/bin/sh"})
+        assert request("/api/terminals")["sharedTabs"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            opened, other = pool.map(lambda _: request("/api/action", {"action": "open", "ifEmpty": True}), range(2))
+        assert opened["id"] == other["id"] and opened["number"] == 1
         assert opened["id"].startswith("t_")
         rows = request("/api/terminals")["terminals"]
         assert len(rows) == 1 and rows[0]["alive"]
+        rename = {"id": opened["id"], "label": "From phone", "ifUnset": True}
+        assert request("/api/terminal-label", rename)["label"] == "From phone"
+        rename["label"] = "Stale name"
+        assert request("/api/terminal-label", rename)["label"] == "From phone"
+        assert request("/api/terminal-label", {"id": opened["id"], "label": "Desktop"})["label"] == "Desktop"
+        assert request("/api/terminals")["terminals"][0]["label"] == "Desktop"
+        for label in [" ", "x" * 25, "one\ntwo", "😀" * 13]:
+            try:
+                request("/api/terminal-label", {"id": opened["id"], "label": label})
+                raise AssertionError("invalid label accepted")
+            except urllib.error.HTTPError as error:
+                assert error.code == 400
         killed = request("/api/action", {"action": "kill", "id": opened["id"]})
         assert killed["alive"] is False
         assert request("/api/terminal/" + opened["id"] + "/output")["v"] == 1

@@ -20,6 +20,8 @@ use tokio::{
 #[derive(Serialize, Clone)]
 pub struct Info {
     pub id: String,
+    pub number: usize,
+    pub label: Option<String>,
     pub shell: String,
     pub cwd: String,
     pub started: String,
@@ -111,6 +113,8 @@ impl Terminal {
             state: Mutex::new(State {
                 info: Info {
                     id: format!("t_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]),
+                    number: 0,
+                    label: None,
                     shell: shell.into(),
                     cwd: cwd.to_string_lossy().into(),
                     started,
@@ -239,6 +243,27 @@ impl Terminal {
     }
     pub fn info(&self) -> Info {
         self.state.lock().unwrap().info.clone()
+    }
+    pub fn set_number(&self, number: usize) {
+        self.state.lock().unwrap().info.number = number;
+    }
+    pub fn rename(&self, label: &str, if_unset: bool) -> Result<String> {
+        let label = label.trim();
+        if label.is_empty()
+            || label.encode_utf16().count() > 24
+            || label.chars().any(char::is_control)
+        {
+            return Err(invalid("invalid terminal name"));
+        }
+        let mut state = self.state.lock().unwrap();
+        if !state.info.alive {
+            return Err(fail(410, "terminal exited"));
+        }
+        if if_unset && let Some(current) = &state.info.label {
+            return Ok(current.clone());
+        }
+        state.info.label = Some(label.to_owned());
+        Ok(label.to_owned())
     }
     pub fn complete(&self) -> bool {
         *self.done.borrow()

@@ -38,7 +38,10 @@ export default function TerminalPane(props: {
     const closeScreen = () => { screen?.dispose(); screen = undefined; };
     const replay = bindTerminalReplay(container, terminal, closeScreen);
     const output = createTerminalOutput((data, parsed) => terminal.write(data, parsed), () => terminal.reset(), queueMicrotask, {
-      resize: size => terminal.resize(size.cols, size.rows),
+      resize: size => {
+        terminal.resize(size.cols, size.rows);
+        resize.observed(size);
+      },
       ready: () => { replaying = false; resize.reconnect(); replay.ready(); },
     });
     const textarea = terminal.textarea!;
@@ -77,7 +80,7 @@ export default function TerminalPane(props: {
       transportInput.send(data);
     };
     const resize = createTerminalResize(() => {
-      if (replaying || !container.clientWidth || !container.clientHeight) return;
+      if (replaying || document.hidden || container.closest("[hidden],[inert]") || !container.clientWidth || !container.clientHeight) return;
       fit.fit();
       return { cols: terminal.cols, rows: terminal.rows };
     }, size => { touchScroll.stop(); return send({ type: "resize", ...size }); });
@@ -169,6 +172,13 @@ export default function TerminalPane(props: {
     };
     const input = terminal.onData(type);
     const observer = new ResizeObserver(resize.request); observer.observe(container);
+    const reclaim = () => {
+      if (!document.hidden && !container.closest("[hidden],[inert]")) resize.request();
+    };
+    window.addEventListener("focus", reclaim);
+    document.addEventListener("visibilitychange", reclaim);
+    document.addEventListener("pointerdown", reclaim, true);
+    document.addEventListener("keydown", reclaim, true);
     const paste = (data: string) => {
       pasting = true;
       try { terminal.paste(data); } finally { pasting = false; }
@@ -179,6 +189,10 @@ export default function TerminalPane(props: {
     onCleanup(() => {
       disposed = true; generation++; clearTimeout(retry); discovery?.abort(); observer.disconnect(); resize.dispose(); output.dispose(); transportInput.dispose(); socket?.close();
       clearTimeout(handoff); closeScreen(); replay.dispose(); touchScroll.dispose();
+      window.removeEventListener("focus", reclaim);
+      document.removeEventListener("visibilitychange", reclaim);
+      document.removeEventListener("pointerdown", reclaim, true);
+      document.removeEventListener("keydown", reclaim, true);
       textarea.removeEventListener("blur", dismissKeyboard);
       container.removeEventListener("pointerdown", touchPointer, true);
       unbindEdits(); input.dispose(); terminal.dispose(); props.register(props.id);

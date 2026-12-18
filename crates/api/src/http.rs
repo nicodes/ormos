@@ -28,6 +28,7 @@ pub struct App {
     pub previews: Arc<Previews>,
     files: Static,
     uploads: tokio::sync::Semaphore,
+    initial_tab: tokio::sync::Mutex<()>,
 }
 impl App {
     pub fn new(workspace: Arc<Workspace>) -> Arc<Self> {
@@ -36,6 +37,7 @@ impl App {
             workspace,
             files: Static::default(),
             uploads: tokio::sync::Semaphore::new(2),
+            initial_tab: tokio::sync::Mutex::new(()),
         })
     }
     pub fn router(self: &Arc<Self>) -> Router {
@@ -143,7 +145,9 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
         ));
     }
     if read && path == "/api/terminals" {
-        return Ok(data(json!({"v":1,"terminals":workspace.list()})));
+        return Ok(data(
+            json!({"v":1,"sharedTabs":true,"terminals":workspace.list()}),
+        ));
     }
     if read && path == "/api/ports" {
         let ports = crate::ports::listening().await?;
@@ -177,7 +181,7 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
     }
     if matches!(
         path.as_str(),
-        "/api/action" | "/api/preview" | "/api/upload"
+        "/api/action" | "/api/preview" | "/api/upload" | "/api/terminal-label"
     ) {
         if method != Method::POST {
             return Ok((
@@ -196,6 +200,17 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
             .await
             .map_err(|_| invalid("body must be one JSON object"))?
             .map_err(|_| invalid("body must be one JSON object"))?;
+        if path == "/api/terminal-label" {
+            let input: Rename =
+                serde_json::from_slice(&bytes).map_err(|_| invalid("invalid terminal name"))?;
+            if workspace.config.policy()?.terminals_disabled {
+                return Err(fail(403, "local policy disables terminals"));
+            }
+            let label = workspace
+                .terminal(&input.id)?
+                .rename(&input.label, input.if_unset)?;
+            return Ok(data(json!({"v":1,"label":label})));
+        }
         if path == "/api/preview" {
             let input: Preview =
                 serde_json::from_slice(&bytes).map_err(|_| invalid("Enter a valid app port."))?;
@@ -231,6 +246,19 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
             serde_json::from_slice(&bytes).map_err(|_| invalid("body must be one JSON object"))?;
         match input.action.as_str() {
             "open" => {
+                // Two fresh browsers may both see an empty workspace. Only
+                // automatic opens share a shell. The + button always adds one.
+                let _guard = if input.if_empty {
+                    let guard = app.initial_tab.lock().await;
+                    if let Some(info) = workspace.list().into_iter().find(|row| row.alive) {
+                        return Ok(data(
+                            json!({"v":1,"id":info.id,"number":info.number,"label":info.label}),
+                        ));
+                    }
+                    Some(guard)
+                } else {
+                    None
+                };
                 let shell = if input.shell.is_empty() {
                     workspace.config.shell()
                 } else {
@@ -242,7 +270,10 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
                     input.cwd.into()
                 };
                 let term = workspace.open(&shell, &cwd).await?;
-                return Ok(data(json!({"v":1,"id":term.info().id})));
+                let info = term.info();
+                return Ok(data(
+                    json!({"v":1,"id":info.id,"number":info.number,"label":info.label}),
+                ));
             }
             "kill" => {
                 if input.id.is_empty() {
@@ -267,6 +298,16 @@ struct Action {
     shell: String,
     cwd: String,
     id: String,
+    #[serde(rename = "ifEmpty")]
+    if_empty: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Rename {
+    id: String,
+    label: String,
+    #[serde(default)]
+    if_unset: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
