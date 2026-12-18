@@ -111,6 +111,8 @@ finally:
       opened.add(first);
       await write(desktop, "HANDOFF=shared; printf 'DESKTOP_%s\\n' ready");
       await seen(desktop, 'DESKTOP_ready');
+      const width = page => page.locator('.terminal-session:not([hidden]) .xterm-screen').evaluate(el => el.clientWidth);
+      const desktopWidth = await width(desktop);
       await label(desktop).fill('Build');
       const renamed = desktop.waitForResponse(response => response.url().endsWith('/api/terminal-label'));
       await label(desktop).press('Enter');
@@ -126,8 +128,10 @@ finally:
       await write(phone, "printf 'PHONE_%s\\n' \"$HANDOFF\"");
       await seen(desktop, 'PHONE_shared');
       await seen(phone, 'PHONE_shared');
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth < w / 2, desktopWidth, { timeout: 5000 });
       await write(desktop, "printf 'RETURN_%s\\n' \"$HANDOFF\"");
       await seen(phone, 'RETURN_shared');
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth === w, desktopWidth, { timeout: 5000 });
       await phone.getByRole('button', { name: 'New terminal tab' }).tap();
       await waitName(phone, 'Terminal 2'); await online(phone);
       const second = await active(phone);

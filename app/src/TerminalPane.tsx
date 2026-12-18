@@ -37,8 +37,10 @@ export default function TerminalPane(props: {
     let screen: ReturnType<typeof openTerminalScreen> | undefined;
     const closeScreen = () => { screen?.dispose(); screen = undefined; };
     const replay = bindTerminalReplay(container, terminal, closeScreen);
+    let refitOnInput = false;
     const output = createTerminalOutput((data, parsed) => terminal.write(data, parsed), () => terminal.reset(), queueMicrotask, {
       resize: size => {
+        if (!replaying && (terminal.cols !== size.cols || terminal.rows !== size.rows)) refitOnInput = true;
         terminal.resize(size.cols, size.rows);
         resize.observed(size);
       },
@@ -81,6 +83,7 @@ export default function TerminalPane(props: {
     };
     const resize = createTerminalResize(() => {
       if (replaying || document.hidden || container.closest("[hidden],[inert]") || !container.clientWidth || !container.clientHeight) return;
+      refitOnInput = false;
       fit.fit();
       return { cols: terminal.cols, rows: terminal.rows };
     }, size => { touchScroll.stop(); return send({ type: "resize", ...size }); });
@@ -175,10 +178,12 @@ export default function TerminalPane(props: {
     const reclaim = () => {
       if (!document.hidden && !container.closest("[hidden],[inert]")) resize.request();
     };
+    const interact = () => { if (refitOnInput) reclaim(); };
     window.addEventListener("focus", reclaim);
     document.addEventListener("visibilitychange", reclaim);
-    document.addEventListener("pointerdown", reclaim, true);
-    document.addEventListener("keydown", reclaim, true);
+    document.addEventListener("pointerdown", interact, true);
+    document.addEventListener("keydown", interact, true);
+    textarea.addEventListener("beforeinput", interact);
     const paste = (data: string) => {
       pasting = true;
       try { terminal.paste(data); } finally { pasting = false; }
@@ -191,8 +196,9 @@ export default function TerminalPane(props: {
       clearTimeout(handoff); closeScreen(); replay.dispose(); touchScroll.dispose();
       window.removeEventListener("focus", reclaim);
       document.removeEventListener("visibilitychange", reclaim);
-      document.removeEventListener("pointerdown", reclaim, true);
-      document.removeEventListener("keydown", reclaim, true);
+      document.removeEventListener("pointerdown", interact, true);
+      document.removeEventListener("keydown", interact, true);
+      textarea.removeEventListener("beforeinput", interact);
       textarea.removeEventListener("blur", dismissKeyboard);
       container.removeEventListener("pointerdown", touchPointer, true);
       unbindEdits(); input.dispose(); terminal.dispose(); props.register(props.id);
