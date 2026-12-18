@@ -51,7 +51,7 @@ impl Workspace {
             .values()
             .map(|t| t.info())
             .collect();
-        rows.sort_by(|a, b| a.started.cmp(&b.started));
+        rows.sort_by_key(|row| row.number);
         rows
     }
     pub fn terminal(&self, id: &str) -> Result<Arc<Terminal>> {
@@ -91,6 +91,17 @@ impl Workspace {
                 let mut state = workspace.state.lock().unwrap();
                 state.starting -= 1;
                 if let Ok(t) = &terminal {
+                    // Allocate once, under the registration lock, so closing a
+                    // sibling never renumbers surviving shells on other devices.
+                    let previous = state
+                        .terminals
+                        .values()
+                        .map(|t| t.info())
+                        .filter(|info| info.alive)
+                        .map(|info| info.number)
+                        .max()
+                        .unwrap_or_default();
+                    t.set_number(previous + 1);
                     state.terminals.insert(t.info().id, t.clone());
                 }
                 state.closing

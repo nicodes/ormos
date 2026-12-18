@@ -87,6 +87,79 @@ finally:
   }
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  await t.test('independent phone and desktop browsers share live tabs and names without stealing selection', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const active = page => page.evaluate(() => localStorage.getItem('ormos.activeTerminal'));
+    const online = page => page.locator('.tab.selected .online').waitFor({ timeout: 8000 });
+    const label = page => page.getByRole('textbox', { name: 'Terminal tab name' });
+    const waitName = (page, name) => page.waitForFunction(name => document.querySelector('.tab-name')?.value === name, name, { timeout: 8000 });
+    const write = async (page, text) => {
+      const keyboard = page.getByRole('toolbar', { name: 'Quick terminal controls' }).getByRole('button', { name: 'Keyboard', exact: true });
+      if (page === phone) await keyboard.tap(); else await keyboard.click();
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+    };
+    const seen = (page, marker) => page.waitForFunction(marker => document.querySelector('.terminal-session:not([hidden]) .xterm-screen')?.textContent.includes(marker), marker, { timeout: 8000 });
+    const live = async () => (await (await fetch(origin + '/api/terminals')).json()).terminals.filter(row => row.alive);
+    const opened = new Set();
+    try {
+      assert.equal((await live()).length, 0);
+      await desktop.goto(origin);
+      await online(desktop);
+      const first = await active(desktop);
+      opened.add(first);
+      await write(desktop, "HANDOFF=shared; printf 'DESKTOP_%s\\n' ready");
+      await seen(desktop, 'DESKTOP_ready');
+      const width = page => page.locator('.terminal-session:not([hidden]) .xterm-screen').evaluate(el => el.clientWidth);
+      const desktopWidth = await width(desktop);
+      await label(desktop).fill('Build');
+      const renamed = desktop.waitForResponse(response => response.url().endsWith('/api/terminal-label'));
+      await label(desktop).press('Enter');
+      assert((await renamed).ok());
+      const creations = [];
+      phone.on('request', req => { if (req.url().endsWith('/api/action') && req.postDataJSON().action === 'open') creations.push(req); });
+      await phone.goto(origin);
+      await online(phone);
+      await seen(phone, 'DESKTOP_ready');
+      assert.equal(await active(phone), first);
+      assert.equal(await label(phone).inputValue(), 'Build');
+      assert.equal(creations.length, 0);
+      await write(phone, "printf 'PHONE_%s\\n' \"$HANDOFF\"");
+      await seen(desktop, 'PHONE_shared');
+      await seen(phone, 'PHONE_shared');
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth < w / 2, desktopWidth, { timeout: 5000 });
+      await write(desktop, "printf 'RETURN_%s\\n' \"$HANDOFF\"");
+      await seen(phone, 'RETURN_shared');
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth === w, desktopWidth, { timeout: 5000 });
+      await phone.getByRole('button', { name: 'New terminal tab' }).tap();
+      await waitName(phone, 'Terminal 2'); await online(phone);
+      const second = await active(phone);
+      opened.add(second);
+      assert.notEqual(first, second);
+      await desktop.getByRole('tab', { name: 'Terminal 2', exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await active(desktop), first);
+      assert.equal(await desktop.locator('.xterm').count(), 1, 'Background discoveries should not attach to the new PTY');
+      await label(desktop).fill('Build logs');
+      await label(desktop).press('Enter');
+      await phone.getByRole('tab', { name: 'Build logs', exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await active(phone), second);
+      await phone.reload();
+      await online(phone);
+      assert.equal(await active(phone), second);
+      assert.equal((await live()).length, 2);
+      await phone.getByRole('button', { name: 'Close Terminal 2' }).tap();
+      await waitName(phone, 'Build logs');
+      await desktop.locator('.tab').nth(1).waitFor({ state: 'detached', timeout: 8000 });
+      assert.deepEqual((await live()).map(row => row.id), [first]);
+      await seen(phone, 'RETURN_shared');
+    } finally {
+      await Promise.all([desktop.close(), phone.close()]);
+      for (const id of opened) await fetch(origin + '/api/action', {
+        method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill', id }),
+      });
+    }
+  });
   await t.test('phone uploads files to the server without touching the shell', async () => {
     const page = await browser.newPage({ viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
     try {
@@ -500,6 +573,12 @@ finally:
       await cdp.send('Emulation.setVirtualKeyboardGeometryOverride', { keyboardRect: { x: 0, y: 524, width: 480, height: 351 } });
       await page.waitForFunction(() => document.querySelector('.terminal-quick-controls').getBoundingClientRect().bottom === 500);
       await cdp.detach();
+      // The preceding phone layouts all reattach to this fixture. Leave an
+      // empty workspace for the preview-only first visit below.
+      await page.evaluate(() => fetch('/api/action', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'kill', id: localStorage.getItem('ormos.activeTerminal') }),
+      }));
     } finally { await context.close(); }
   });
   await t.test('history replays Codex-style cursor redraws at their original grids', async () => {

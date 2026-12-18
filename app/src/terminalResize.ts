@@ -23,6 +23,9 @@ export function createTerminalResize(
     request() {
       if (!disposed && frame === undefined) frame = schedule(flush);
     },
+    // A different viewer can change the PTY grid. Remember its size without
+    // sending an immediate resize back and fighting the other device.
+    observed(size: Size) { last = { ...size }; },
     reconnect() { last = undefined; flush(); },
     dispose() { disposed = true; if (frame !== undefined) cancel(frame); frame = undefined; },
   };

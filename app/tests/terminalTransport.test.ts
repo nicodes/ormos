@@ -40,6 +40,25 @@ test("resize bursts coalesce, unchanged grids are skipped and reconnect resends"
   assert.equal(measurements, before, "cleanup cancels pending layout work");
 });
 
+test("a viewer reclaims the PTY grid on its next interaction without a resize loop", () => {
+  const local = { cols: 120, rows: 40 };
+  const sent: object[] = [];
+  let frame: FrameRequestCallback | undefined;
+  const resize = createTerminalResize(() => local, size => { sent.push(size); return true; },
+    callback => { frame = callback; return 1; }, () => {});
+  resize.reconnect();
+  resize.observed({ cols: 41, rows: 27 });
+  assert.equal(sent.length, 1);
+  assert(!frame);
+  resize.request();
+  frame!(0);
+  assert.deepEqual(sent, [local, local]);
+  resize.observed(local);
+  resize.request();
+  frame!(0);
+  assert.equal(sent.length, 2);
+});
+
 test("bounded terminal input preserves Unicode at chunk boundaries", () => {
   for (const data of ["", "s", "\x1b[A", "x".repeat(2047) + "😀" + "終".repeat(4096), "😀".repeat(4096)]) {
     const chunks = [...terminalInputChunks(data)];
