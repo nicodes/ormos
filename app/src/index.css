@@ -45,6 +45,9 @@ input:focus, button:focus-visible { outline: 2px solid #9ca3af; outline-offset: 
 .tab-name-wrap { position: relative; min-width: 1ch; }
 .tab-name-size { visibility: hidden; white-space: pre; }
 .tab-name { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; font-size: 12px; background: transparent; }
+.tab-port { color: #9ca3af; font-family: ui-monospace, monospace; font-size: 11px; }
+.preview-stack { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.preview-session { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab-close.inactive-close { visibility: hidden; pointer-events: none; }
 .status-dot { flex-shrink: 0; width: 5px; height: 5px; border-radius: 50%; background: #8495b0; }
 .status-dot.online { background: #4ade80; }

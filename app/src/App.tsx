@@ -7,6 +7,8 @@ import TerminalQuickControls from "./TerminalQuickControls";
 import UploadButton from "./UploadButton";
 import TerminalMenu from "./TerminalMenu";
 import { APIError, request, type TerminalRow } from "./api";
+import type { PreviewTarget } from "./preview";
+import { prunePreviewHistories } from "./previewHistory";
 
 const TerminalPane = lazy(() => import("./TerminalPane"));
 const preloadTerminal = () => void TerminalPane.preload().catch(() => { /* handled by the pane boundary */ });
@@ -30,6 +32,13 @@ export default function App() {
   const [statuses, setStatuses] = createSignal<Record<string, string>>({});
   const [shifted, setShifted] = createSignal(false);
   const [visited, setVisited] = createSignal<Set<string>>(new Set());
+  // Each tab is one session: a shell and the app it serves. Either half
+  // loads the first time its tab is shown in that view, then stays loaded.
+  const [previewed, setPreviewed] = createSignal<Set<string>>(new Set());
+  const [previews, setPreviews] = createSignal<Record<string, PreviewTarget>>({});
+  const visit = (id: string) => {
+    if (id) (view() === "terminal" ? setVisited : setPreviewed)(previous => previous.has(id) ? previous : new Set([...previous, id]));
+  };
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(true);
   const [view, setView] = createSignal<"terminal" | "preview">(readStorage("ormos.view") === "preview" ? "preview" : "terminal");
@@ -43,17 +52,16 @@ export default function App() {
     saveName();
     setShifted(false);
     setView(previous => previous === "terminal" ? "preview" : "terminal");
-    if (view() === "terminal") {
-      preloadTerminal();
-      if (active()) setVisited(previous => new Set([...previous, active()]));
-      void refresh(!active());
-    }
+    if (view() === "terminal") preloadTerminal();
+    visit(active());
+    void refresh(!active());
     writeStorage("ormos.view", view());
   };
   const controls = new Map<string, TerminalControls>();
   let liveScreens = false;
   const existing = new Set<string>();
   let sharedTabs = false;
+  let sharedPreviews = false;
   let initialized = false;
   let revision = 0;
   let pending = 0;
@@ -81,6 +89,18 @@ export default function App() {
       if (!disposed && !(e instanceof APIError && [404, 410].includes(e.status))) setError(String(e));
     } finally { pending--; }
   };
+  const sharePreview = async (id: string, target: PreviewTarget, ifUnset = false) => {
+    if (!sharedPreviews) return;
+    revision++; pending++;
+    if (!ifUnset) setPreviews(rows => ({ ...rows, [id]: target }));
+    try {
+      const row = await request<{ preview: PreviewTarget }>("/api/terminal-preview", { id, port: target.port, path: target.path, ifUnset });
+      // Only an address that was already set elsewhere replaces the local one.
+      if (!disposed && ifUnset) setPreviews(rows => ({ ...rows, [id]: row.preview }));
+    } catch (e) {
+      if (!disposed && !(e instanceof APIError && [404, 410].includes(e.status))) setError(String(e));
+    } finally { pending--; }
+  };
   const saveName = () => {
     const id = editing(); if (!id) return;
     const label = draftName().trim().slice(0, 24); setEditing("");
@@ -89,7 +109,7 @@ export default function App() {
     persist();
     if (sharedTabs) void shareName(id, label);
   };
-  const select = (id: string) => { saveName(); setShifted(false); if (view() === "terminal" && id) setVisited(previous => new Set([...previous, id])); setActive(id); persist(); };
+  const select = (id: string) => { saveName(); setShifted(false); visit(id); setActive(id); persist(); };
   const addTerminal = async (automatic = false) => {
     if (busy()) return;
     revision++; setBusy(true); setError("");
@@ -116,6 +136,7 @@ export default function App() {
     const rows = tabs(); const index = rows.findIndex(tab => tab.id === id);
     setTabs(rows.filter(tab => tab.id !== id));
     setVisited(previous => new Set([...previous].filter(value => value !== id)));
+    setPreviewed(previous => new Set([...previous].filter(value => value !== id)));
     if (active() === id) select(tabs()[Math.max(0, index - 1)]?.id ?? "");
     setStatuses(previous => { const next = { ...previous }; delete next[id]; return next; });
     persist();
@@ -133,11 +154,14 @@ export default function App() {
     discovery = controller;
     const atStart = revision;
     try {
-      const result = await request<{ terminals: TerminalRow[]; sharedTabs?: boolean }>("/api/terminals", undefined, controller.signal, headers => {
+      const result = await request<{ terminals: TerminalRow[]; sharedTabs?: boolean; sharedPreviews?: boolean }>("/api/terminals", undefined, controller.signal, headers => {
         liveScreens = headers.get("X-Ormos-Screens") === "1";
       });
       if (disposed || controller.signal.aborted || revision !== atStart || editing()) return;
       sharedTabs = !!result.sharedTabs;
+      sharedPreviews = !!result.sharedPreviews;
+      const addresses = Object.fromEntries(result.terminals.filter(row => row.alive && row.preview).map(row => [row.id, row.preview!]));
+      if (JSON.stringify(addresses) !== JSON.stringify(previews())) setPreviews(addresses);
       const previous = tabs();
       const names = new Map<string, string>();
       const rows = result.terminals.filter(row => row.alive).map((row, index) => {
@@ -158,6 +182,7 @@ export default function App() {
       const next = rows.find(tab => tab.id === preferred)?.id ?? rows.at(-1)?.id ?? "";
       const live = new Set(rows.map(tab => tab.id));
       for (const id of existing) if (!live.has(id)) existing.delete(id);
+      prunePreviewHistories(live);
       const open = !initialized || ensureTab;
       initialized = true;
       batch(() => {
@@ -169,11 +194,17 @@ export default function App() {
           if (view() === "terminal" && next) retained.add(next);
           return retained;
         });
+        setPreviewed(previous => {
+          const retained = new Set([...previous].filter(id => live.has(id)));
+          if (view() === "preview" && next) retained.add(next);
+          return retained;
+        });
         setStatuses(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => live.has(id))));
         setBusy(false);
       });
       persist();
       for (const [id, label] of names) void shareName(id, label, true);
+      // A preview-only visit never starts a shell by itself: + adds a tab.
       if (open && !next && view() === "terminal") await addTerminal(true);
     } catch (e) {
       if (!disposed && !controller.signal.aborted && (!initialized || ensureTab)) {
@@ -184,7 +215,7 @@ export default function App() {
   onMount(() => {
     if (view() === "terminal") preloadTerminal();
     const unbindViewport = bindAppViewport();
-    const sync = () => { if (!document.hidden && view() === "terminal") void refresh(); };
+    const sync = () => { if (!document.hidden) void refresh(); };
     void refresh();
     const timer = setInterval(sync, 3000);
     document.addEventListener("visibilitychange", sync);
@@ -209,36 +240,46 @@ export default function App() {
             </svg>
           </button>
           <div class="header-controls">
-          <div class="terminal-toolbar" hidden={view() !== "terminal"}>
-          <Show when={view() === "terminal"}>
+          <div class="terminal-toolbar">
           <div ref={tabbar} class="tabbar" role="tablist" aria-label="Terminal tabs">
             <For each={tabs()}>{tab => <div class="tab" classList={{ selected: active() === tab.id }} role={active() === tab.id ? "tab" : undefined} aria-selected={active() === tab.id ? true : undefined}>
               <Show when={active() === tab.id} fallback={<button class="tab-title" role="tab" aria-selected={false} title={statuses()[tab.id] ?? "Connecting"} onClick={() => select(tab.id)}>
                 <i class="status-dot" classList={{ online: statuses()[tab.id] === "Connected", exited: statuses()[tab.id] === "Exited" }} />{tab.label}
+                <Show when={view() === "preview" && previews()[tab.id]}>{target => <span class="tab-port">{target().port}</span>}</Show>
               </button>}>
                 <div class="tab-title">
                   <i class="status-dot" classList={{ online: statuses()[tab.id] === "Connected", exited: statuses()[tab.id] === "Exited" }} />
                   <span class="tab-name-wrap"><span class="tab-name-size" aria-hidden="true">{editing() === tab.id ? draftName() || " " : tab.label}</span>
                     <input class="tab-name" aria-label="Terminal tab name" maxlength={24} value={editing() === tab.id ? draftName() : tab.label} onFocus={() => rename(tab)} onInput={event => setDraftName(event.currentTarget.value)} onBlur={saveName} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveName(); controls.get(active())?.focus(); } else if (event.key === "Escape") { event.preventDefault(); setEditing(""); controls.get(active())?.focus(); } }} />
                   </span>
+                  <Show when={view() === "preview" && previews()[tab.id]}>{target => <span class="tab-port">{target().port}</span>}</Show>
                 </div>
               </Show>
               <button class="header-icon tab-close" classList={{ "inactive-close": active() !== tab.id }} aria-hidden={active() !== tab.id} tabindex={active() === tab.id ? 0 : -1} disabled={active() !== tab.id} title="End this shell on all devices" aria-label={`Close ${tab.label}`} onClick={() => void closeTerminal(tab.id)}>×</button>
             </div>}</For>
             <button class="header-icon tab-add" aria-label="New terminal tab" disabled={busy()} onClick={() => void addTerminal()}>+</button>
           </div>
-          </Show>
-          <UploadButton />
           <Show when={view() === "terminal"}>
+          <UploadButton />
           <TerminalMenu enabled={!!active()} keyboard={() => controls.get(active())?.keyboard()} focus={() => controls.get(active())?.focus()} type={data => controls.get(active())?.type(data)} paste={data => controls.get(active())?.paste(data)} />
           </Show>
           </div>
-          <div class="preview-toolbar" ref={setHeaderMount} />
           </div>
         </header>
         <div class="workspace-body">
           <section class="pane preview-pane" aria-label="App preview" aria-hidden={view() !== "preview"} inert={view() !== "preview"}>
-            <Show when={headerMount()}>{mount => <PreviewPane onError={setError} header={mount()} visible={view() === "preview"} />}</Show>
+            {/* Inside the pane: the terminal keeps its size, and its shell its grid, in both views. */}
+            <div class="pane-header preview-header" aria-label="Preview controls" ref={setHeaderMount} />
+            <div id="preview-content" class="preview-stack">
+            <Show when={!busy() && !tabs().length}>
+              <div class="empty-message" style={{ height: "100%" }}>No live tabs. Tap + to start one.</div>
+            </Show>
+            <Show when={headerMount()}>{mount => <For each={tabs().map(tab => tab.id)}>{id => <div class="preview-session" hidden={active() !== id}>
+              <Show when={previewed().has(id)}>
+                <PreviewPane id={id} onError={setError} header={mount()} visible={view() === "preview" && active() === id} shared={previews()[id]} share={(target, ifUnset) => void sharePreview(id, target, ifUnset)} />
+              </Show>
+            </div>}</For>}</Show>
+            </div>
           </section>
           <section class="pane terminal-pane" aria-label="Terminal" aria-hidden={view() !== "terminal"} inert={view() !== "terminal"}>
           <div id="terminal-content" class="pane-content">

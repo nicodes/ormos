@@ -17,11 +17,18 @@ use tokio::{
     io::unix::AsyncFd,
     sync::{Mutex as AsyncMutex, Notify, watch},
 };
+/// The local app address shown beside a terminal, shared by every browser.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub port: u16,
+    pub path: String,
+}
 #[derive(Serialize, Clone)]
 pub struct Info {
     pub id: String,
     pub number: usize,
     pub label: Option<String>,
+    pub preview: Option<Preview>,
     pub shell: String,
     pub cwd: String,
     pub started: String,
@@ -115,6 +122,7 @@ impl Terminal {
                     id: format!("t_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]),
                     number: 0,
                     label: None,
+                    preview: None,
                     shell: shell.into(),
                     cwd: cwd.to_string_lossy().into(),
                     started,
@@ -265,6 +273,30 @@ impl Terminal {
         state.info.label = Some(label.to_owned());
         Ok(label.to_owned())
     }
+    pub fn set_preview(&self, port: u16, path: &str, if_unset: bool) -> Result<Preview> {
+        if port == 0
+            || path.len() > 2048
+            || !path.starts_with('/')
+            || path.starts_with("//")
+            || path.contains('\\')
+            || path.chars().any(char::is_control)
+        {
+            return Err(invalid("invalid preview address"));
+        }
+        let mut state = self.state.lock().unwrap();
+        if !state.info.alive {
+            return Err(fail(410, "terminal exited"));
+        }
+        if if_unset && let Some(current) = &state.info.preview {
+            return Ok(current.clone());
+        }
+        let preview = Preview {
+            port,
+            path: path.to_owned(),
+        };
+        state.info.preview = Some(preview.clone());
+        Ok(preview)
+    }
     pub fn complete(&self) -> bool {
         *self.done.borrow()
     }
@@ -334,6 +366,19 @@ mod tests {
         let timestamp: jiff::Timestamp = started.parse().unwrap();
         assert_eq!(timestamp.subsec_nanosecond(), 0);
         term.resize(101, 31).unwrap();
+        assert!(term.info().preview.is_none());
+        for bad in ["", "about", "//other.test/", "/a\\b", "/a\nb"] {
+            assert!(term.set_preview(3000, bad, false).is_err(), "{bad:?}");
+        }
+        assert!(term.set_preview(0, "/", false).is_err());
+        assert!(
+            term.set_preview(3000, &format!("/{}", "a".repeat(2048)), false)
+                .is_err()
+        );
+        let first = term.set_preview(3000, "/start?q=1#top", false).unwrap();
+        assert_eq!(term.set_preview(5173, "/", true).unwrap(), first);
+        assert_eq!(term.set_preview(5173, "/", false).unwrap().port, 5173);
+        assert_eq!(term.info().preview.unwrap().path, "/");
         term.input(b"printf 'ormos-rust-pty-proof\\n'\n")
             .await
             .unwrap();
