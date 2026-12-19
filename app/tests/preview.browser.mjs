@@ -212,6 +212,13 @@ finally:
       await desktop.locator('.tab.selected .online').waitFor({ timeout: 8000 });
       await desktop.getByRole('button', { name: 'New terminal tab' }).click();
       await desktop.waitForFunction(() => document.querySelector('.tab-name')?.value === 'Terminal 2');
+      // The new tab's shell takes its first size shortly after it connects.
+      await desktop.locator('.tab.selected .online').waitFor({ timeout: 8000 });
+      for (let previous = -1, quiet = 0; quiet < 3;) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        quiet = resizes > 0 && resizes === previous ? quiet + 1 : 0;
+        previous = resizes;
+      }
       const attached = sockets.length, sized = resizes;
       await desktop.getByRole('button', { name: 'Show preview', exact: true }).click();
       // Tabs stay in the header, above the address bar, in preview mode.
