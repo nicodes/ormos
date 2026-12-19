@@ -117,6 +117,20 @@ finally:
       const renamed = desktop.waitForResponse(response => response.url().endsWith('/api/terminal-label'));
       await label(desktop).press('Enter');
       assert((await renamed).ok());
+      await phone.addInitScript(() => {
+        const Native = window.WebSocket;
+        window.testHandoffSockets = []; window.testHandoffResizes = 0;
+        window.WebSocket = class extends Native {
+          constructor(...args) { super(...args); if (new URL(this.url).pathname.endsWith('/ws')) window.testHandoffSockets.push(this); }
+          send(data) { if (typeof data === 'string' && data.includes('"resize"')) window.testHandoffResizes++; super.send(data); }
+        };
+      });
+      // The grid must lie inside the pane: no clipped prompt or columns.
+      const mirrored = (page, mode) => page.waitForFunction(mode => {
+        const pane = document.querySelector('.terminal-session:not([hidden]) .terminal-container');
+        const grid = pane?.querySelector('.xterm-screen')?.getBoundingClientRect(), box = pane?.getBoundingClientRect();
+        return (mode ? pane?.dataset.mirror === mode : !!pane?.dataset.mirror) && grid.width > 0 && grid.right <= box.right + 0.5 && grid.bottom <= box.bottom + 0.5;
+      }, mode, { timeout: 5000 });
       const creations = [];
       phone.on('request', req => { if (req.url().endsWith('/api/action') && req.postDataJSON().action === 'open') creations.push(req); });
       await phone.goto(origin);
@@ -129,8 +143,27 @@ finally:
       await seen(desktop, 'PHONE_shared');
       await seen(phone, 'PHONE_shared');
       await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth < w / 2, desktopWidth, { timeout: 5000 });
+      await mirrored(desktop); // A tall phone grid may also need shrinking here.
+      assert.equal(await phone.locator('.terminal-container').getAttribute('data-mirror'), null);
       await write(desktop, "printf 'RETURN_%s\\n' \"$HANDOFF\"");
       await seen(phone, 'RETURN_shared');
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth === w, desktopWidth, { timeout: 5000 });
+      assert.equal(await desktop.locator('.terminal-container').getAttribute('data-mirror'), null);
+      await mirrored(phone, 'scaled');
+      // A connection that drops on the watching phone returns as a watcher.
+      const resizes = await phone.evaluate(() => window.testHandoffResizes);
+      await phone.evaluate(() => window.testHandoffSockets.at(-1).close());
+      await phone.waitForFunction(() => window.testHandoffSockets.length === 2, undefined, { timeout: 8000 });
+      await online(phone);
+      await write(desktop, "printf 'STILL_%s\\n' \"$(stty size | tr ' ' x)\"");
+      await seen(phone, 'STILL_');
+      await mirrored(phone, 'scaled');
+      assert.equal(await phone.evaluate(() => window.testHandoffResizes), resizes, 'An idle reconnect must not resize the shell in use');
+      assert.equal(await width(desktop), desktopWidth);
+      await phone.locator('.terminal-session:not([hidden]) .terminal-container').tap();
+      await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth < w / 2, desktopWidth, { timeout: 5000 });
+      assert.equal(await phone.locator('.terminal-container').getAttribute('data-mirror'), null);
+      await desktop.locator('.terminal-session:not([hidden]) .terminal-container').click();
       await desktop.waitForFunction(w => document.querySelector('.xterm-screen').clientWidth === w, desktopWidth, { timeout: 5000 });
       await phone.getByRole('button', { name: 'New terminal tab' }).tap();
       await waitName(phone, 'Terminal 2'); await online(phone);

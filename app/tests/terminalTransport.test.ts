@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTerminalResize } from "../src/terminalResize.ts";
 import { terminalInputChunks } from "../src/terminalInput.ts";
+import { terminalMirrorScale } from "../src/terminalMirror.ts";
 
 test("resize bursts coalesce, unchanged grids are skipped and reconnect resends", () => {
   let size: { cols: number; rows: number } | undefined = { cols: 80, rows: 24 };
@@ -67,4 +68,12 @@ test("bounded terminal input preserves Unicode at chunk boundaries", () => {
     // Model each chunk's independent Go JSON decoding and UTF-8 PTY write.
     assert.equal(chunks.map(chunk => Buffer.from(JSON.parse(JSON.stringify(chunk))).toString()).join(""), data);
   }
+});
+
+test("a watched grid shrinks to fit a smaller pane and is never enlarged", () => {
+  assert.equal(terminalMirrorScale({ width: 1424, height: 800 }, { width: 356, height: 738 }), 0.25);
+  assert.equal(terminalMirrorScale({ width: 400, height: 1600 }, { width: 800, height: 400 }), 0.25);
+  assert.equal(terminalMirrorScale({ width: 371, height: 736 }, { width: 1434, height: 794 }), 1);
+  assert.equal(terminalMirrorScale({ width: 0, height: 0 }, { width: 390, height: 750 }), 1);
+  assert.equal(terminalMirrorScale({ width: 1424, height: 800 }, { width: 0, height: 0 }), 1);
 });

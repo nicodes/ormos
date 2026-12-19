@@ -144,4 +144,11 @@ button, .header-icon { -webkit-tap-highlight-color: transparent; }
 .terminal-container[data-replay] > .xterm { opacity: 0; pointer-events: none; }
 .terminal-container[data-replay="parsing"] > .xterm { transform: translateX(-200vw); }
 .terminal-container[data-restoring]:not([data-live-screen])::after { content: "Restoring terminal…"; position: absolute; inset: 0; display: grid; place-items: center; color: #9ca3af; font-size: 13px; pointer-events: none; }
+/* Another device sized this terminal: show its whole grid until this one is used. */
+.terminal-container .xterm .xterm-viewport { background-color: transparent !important; }
+.terminal-container[data-mirror] { position: relative; }
+.terminal-container[data-mirror] > .xterm { width: var(--mirror-width); height: var(--mirror-height); transform-origin: 0 0; }
+.terminal-container[data-mirror="scaled"]:not([data-replay]) > .xterm { transform: scale(var(--mirror-scale)); }
+.terminal-container[data-mirror]:not([data-replay])::before { content: "Sized for another device · click or type to fit"; position: absolute; z-index: 2; right: 12px; bottom: 10px; padding: 4px 10px; border: 1px solid #374151; border-radius: 999px; background: rgb(17 24 39 / 88%); color: #9ca3af; font-size: 12px; line-height: 16px; pointer-events: none; }
+@media (pointer: coarse) { .terminal-container[data-mirror]:not([data-replay])::before { content: "Sized for another device · tap to fit"; } }
 .terminal-live-screen { position: absolute; inset: 6px 0 6px 6px; overflow: hidden; pointer-events: none; }
