@@ -1,56 +1,38 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 
 import { Portal } from "solid-js/web";
-import { readStorage, writeStorage, removeStorage } from "./storage";
+import { readStorage, writeStorage } from "./storage";
 import BrowserMenu from "./BrowserMenu";
 import { APIError, request } from "./api";
 import { parsePreviewAddress, previewURL, type PreviewTarget } from "./preview";
+import { loadPreviewHistory, savePreviewHistory, validPreviewHistory } from "./previewHistory";
 
-type PreviewHistory = { history: PreviewTarget[]; index: number };
 const addressFor = (target?: PreviewTarget) => target ? `${target.port}${target.path}` : "";
+const same = (a?: PreviewTarget, b?: PreviewTarget) => a?.port === b?.port && a?.path === b?.path;
+const uniqueRecent = (rows: PreviewTarget[]) => {
+  const seen = new Set<string>();
+  return rows.filter(item => { const key = addressFor(item); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 50);
+};
+// Every tab's address bar suggests the same recent visits.
+let recentStore: ReturnType<typeof createSignal<PreviewTarget[]>> | undefined;
 
-export default function PreviewPane(props: { onError: (error: string) => void; header: HTMLDivElement; visible: boolean }) {
+export default function PreviewPane(props: {
+  id: string; onError: (error: string) => void; header: HTMLDivElement; visible: boolean;
+  // The address every device shows for this tab, and how to change it.
+  shared: PreviewTarget | undefined; share: (target: PreviewTarget, ifUnset?: boolean) => void;
+}) {
   const workspace = new URL(location.href);
   const parseAddress = (raw: string, currentPort?: number) => parsePreviewAddress(raw, workspace, currentPort);
-  const validHistory = (value: unknown): value is PreviewHistory => {
-    if (!value || typeof value !== "object") return false;
-    const row = value as PreviewHistory;
-    return Array.isArray(row.history) && Number.isInteger(row.index) && row.index >= -1 && row.index < row.history.length &&
-      row.history.every(item => {
-        try { return !!item && typeof item.path === "string" && !!previewURL(item, workspace); }
-        catch { return false; }
-      });
-  };
-  const loadHistory = (): PreviewHistory => {
-    try {
-      const saved = JSON.parse(readStorage("ormos.previewHistory") ?? "null");
-      if (validHistory(saved)) return saved;
-      // Keep the previously selected preview when migrating away from tabs.
-      const tabs = JSON.parse(readStorage("ormos.previewTabs") ?? "null");
-      if (Array.isArray(tabs)) {
-        const selected = tabs.find(tab => tab?.id === readStorage("ormos.activePreview")) ?? tabs[0];
-        if (validHistory(selected)) return { history: selected.history, index: selected.index };
-      }
-    } catch { /* invalid saved state starts with an empty preview */ }
-    const legacy = readStorage("ormos.previewPort");
-    if (legacy) {
-      try { return { history: [parseAddress(legacy)], index: 0 }; } catch { /* ignore invalid legacy port */ }
-    }
-    return { history: [], index: -1 };
-  };
-  const [current, setCurrent] = createSignal(loadHistory());
-  const uniqueRecent = (rows: PreviewTarget[]) => {
-    const seen = new Set<string>();
-    return rows.filter(item => { const key = addressFor(item); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 50);
-  };
-  const loadRecent = () => {
+  const [current, setCurrent] = createSignal(loadPreviewHistory(props.id, workspace));
+  if (!recentStore) {
+    let rows: PreviewTarget[] | undefined;
     try {
       const saved = JSON.parse(readStorage("ormos.previewRecent") ?? "null");
-      if (Array.isArray(saved) && validHistory({ history: saved, index: -1 })) return uniqueRecent(saved);
+      if (validPreviewHistory({ history: saved, index: -1 }, workspace)) rows = saved;
     } catch { /* seed recent visits from existing navigation history */ }
-    return uniqueRecent([...current().history].reverse());
-  };
-  const [recent, setRecent] = createSignal(loadRecent());
+    recentStore = createSignal(uniqueRecent(rows ?? [...current().history].reverse()));
+  }
+  const [recent, setRecent] = recentStore;
   const remember = (item?: PreviewTarget) => {
     if (!item) return;
     setRecent(rows => uniqueRecent([item, ...rows]));
@@ -92,16 +74,10 @@ export default function PreviewPane(props: { onError: (error: string) => void; h
     void refreshPorts();
     onCleanup(() => { live = false; window.clearTimeout(timer); controller.abort(); });
   }));
-  const persist = () => {
-    if (!writeStorage("ormos.previewHistory", JSON.stringify(current()))) return;
-    removeStorage("ormos.previewTabs");
-    removeStorage("ormos.activePreview");
-    removeStorage("ormos.previewPort");
-  };
+  const persist = () => savePreviewHistory(props.id, current());
   const record = (next: PreviewTarget) => {
     remember(next);
-    const previous = target();
-    if (previous?.port === next.port && previous.path === next.path) { setAddress(addressFor(next)); return; }
+    if (same(target(), next)) { setAddress(addressFor(next)); return; }
     setCurrent(row => {
       const history = [...row.history.slice(0, row.index + 1), next].slice(-200);
       return { history, index: history.length - 1 };
@@ -111,13 +87,13 @@ export default function PreviewPane(props: { onError: (error: string) => void; h
   const navigate = () => {
     try {
       const next = parseAddress(address(), target()?.port);
-      props.onError(""); record(next); setNavigation(n => n + 1); setHistoryDismissed(true);
+      props.onError(""); record(next); props.share(next); setNavigation(n => n + 1); setHistoryDismissed(true);
     } catch (e) { props.onError(String(e)); }
   };
   const move = (offset: number) => {
     const tab = current(); const index = tab.index + offset;
     if (index < 0 || index >= tab.history.length) return;
-    setCurrent(row => ({ ...row, index })); remember(target()); persist(); setAddress(addressFor(target())); setNavigation(n => n + 1);
+    setCurrent(row => ({ ...row, index })); remember(target()); persist(); setAddress(addressFor(target())); props.share(tab.history[index]); setNavigation(n => n + 1);
   };
   const visitRecent = (item: PreviewTarget) => { setAddress(addressFor(item)); navigate(); setHistoryDismissed(true); addressInput.blur(); };
   const historyKey = (event: KeyboardEvent) => {
@@ -150,7 +126,17 @@ export default function PreviewPane(props: { onError: (error: string) => void; h
       .finally(() => window.clearTimeout(timeout));
     onCleanup(() => { live = false; window.clearTimeout(timeout); controller.abort(); });
   }));
+  // Another device opened a different address in this tab: follow it.
+  createEffect(on(() => props.shared, next => {
+    if (!next || same(next, target())) return;
+    try { previewURL(next, workspace); } catch { return; }
+    record(next); setNavigation(n => n + 1);
+  }, { defer: true }));
   onMount(() => {
+    const initial = target();
+    if (props.shared && !same(props.shared, initial)) {
+      try { previewURL(props.shared, workspace); record(props.shared); setNavigation(n => n + 1); } catch { /* keep this browser's address */ }
+    } else if (initial && !props.shared) props.share(initial, true);
     persist();
     const resize = () => { if (historyShown()) placeHistory(); };
     window.addEventListener("resize", resize); window.visualViewport?.addEventListener("resize", resize);
@@ -174,7 +160,7 @@ export default function PreviewPane(props: { onError: (error: string) => void; h
           </Show></div>
         </div>
       </Portal></Show>
-      <div id="preview-content" class="pane-content">
+      <div class="pane-content">
       <Show keyed when={frameTarget()} fallback={<div class="empty"><div class="preview-empty-content" role="status">
         <h1>{availability() === "unavailable" ? "App unavailable" : availability() === "checking" ? "Opening app" : address().trim() ? "Ready to preview" : "Enter a port"}</h1>
         <p>{availability() === "unavailable" ? unavailableMessage() : availability() === "checking" ? "Connecting to this port." : address().trim() ? "Press Enter to open your address." : "Open a local app, right here."}</p>

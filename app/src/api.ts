@@ -1,4 +1,4 @@
-export type TerminalRow = { id: string; alive: boolean; cwd: string; number?: number; label?: string | null };
+export type TerminalRow = { id: string; alive: boolean; cwd: string; number?: number; label?: string | null; preview?: { port: number; path: string } | null };
 export class APIError extends Error {
   status: number;
   readonly code: string;

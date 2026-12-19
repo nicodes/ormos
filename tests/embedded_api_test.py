@@ -60,6 +60,25 @@ with tempfile.TemporaryDirectory(prefix="ormos-native-smoke-") as directory:
                 raise AssertionError("invalid label accepted")
             except urllib.error.HTTPError as error:
                 assert error.code == 400
+        assert request("/api/terminals")["sharedPreviews"]
+        assert request("/api/terminals")["terminals"][0]["preview"] is None
+        address = {"id": opened["id"], "port": 3000, "path": "/start?q=1#top", "ifUnset": True}
+        assert request("/api/terminal-preview", address)["preview"] == {"port": 3000, "path": "/start?q=1#top"}
+        address["port"] = 5173
+        assert request("/api/terminal-preview", address)["preview"]["port"] == 3000
+        assert request("/api/terminal-preview", {"id": opened["id"], "port": 5173, "path": "/"})["preview"] == {"port": 5173, "path": "/"}
+        assert request("/api/terminals")["terminals"][0]["preview"] == {"port": 5173, "path": "/"}
+        for port, path in [(0, "/"), (70000, "/"), (3000, "about"), (3000, "//other.test/"), (3000, "/a\\b"), (3000, "/" + "a" * 2048)]:
+            try:
+                request("/api/terminal-preview", {"id": opened["id"], "port": port, "path": path})
+                raise AssertionError("invalid preview address accepted")
+            except urllib.error.HTTPError as error:
+                assert error.code == 400
+        try:
+            request("/api/terminal-preview", {"id": "t_missing", "port": 3000, "path": "/"})
+            raise AssertionError("preview accepted for a missing terminal")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
         killed = request("/api/action", {"action": "kill", "id": opened["id"]})
         assert killed["alive"] is False
         assert request("/api/terminal/" + opened["id"] + "/output")["v"] == 1

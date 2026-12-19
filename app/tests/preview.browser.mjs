@@ -193,6 +193,84 @@ finally:
       });
     }
   });
+  await t.test('each tab keeps its own preview, loaded in the background and shared between devices', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const address = page => page.getByRole('combobox', { name: 'Preview address' });
+    const go = async (page, value) => { await address(page).fill(String(value)); await address(page).press('Enter'); };
+    const frame = page => page.frameLocator('.preview-session:not([hidden]) iframe');
+    const ids = async () => (await (await fetch(origin + '/api/terminals')).json()).terminals.filter(row => row.alive).map(row => row.id);
+    const sockets = [];
+    let resizes = 0;
+    desktop.on('websocket', socket => {
+      sockets.push(socket.url());
+      socket.on('framesent', frame => { if (typeof frame.payload === 'string' && frame.payload.includes('"resize"')) resizes++; });
+    });
+    try {
+      assert.equal((await ids()).length, 0);
+      await desktop.goto(origin);
+      await desktop.locator('.tab.selected .online').waitFor({ timeout: 8000 });
+      await desktop.getByRole('button', { name: 'New terminal tab' }).click();
+      await desktop.waitForFunction(() => document.querySelector('.tab-name')?.value === 'Terminal 2');
+      const attached = sockets.length, sized = resizes;
+      await desktop.getByRole('button', { name: 'Show preview', exact: true }).click();
+      // Tabs stay in the header, above the address bar, in preview mode.
+      const tabs = await desktop.getByRole('tablist', { name: 'Terminal tabs' }).boundingBox();
+      const bar = await address(desktop).boundingBox();
+      assert(tabs && bar && bar.y >= tabs.y + tabs.height, 'The address bar sits in a row beneath the tabs');
+      await go(desktop, secondPort);
+      await frame(desktop).getByRole('heading', { name: 'Second app' }).waitFor();
+      await desktop.getByRole('tab', { name: /^Terminal 1/ }).click();
+      assert.equal(await address(desktop).inputValue(), '', 'A tab without a preview starts empty');
+      await go(desktop, `${firstPort}/?tab=1`);
+      await frame(desktop).getByRole('heading', { name: 'First app' }).waitFor();
+      await frame(desktop).getByRole('button', { name: 'Change state' }).click();
+      // Each tab names its port, and switching keeps both apps loaded.
+      await desktop.getByRole('tab', { name: `Terminal 2 ${secondPort}`, exact: true }).click();
+      assert.equal(await address(desktop).inputValue(), `${secondPort}/`);
+      await frame(desktop).getByRole('heading', { name: 'Second app' }).waitFor();
+      await desktop.getByRole('tab', { name: `Terminal 1 ${firstPort}`, exact: true }).click();
+      await frame(desktop).getByRole('button', { name: 'Kept state' }).waitFor();
+      assert.equal(await desktop.locator('iframe').count(), 2);
+      assert.equal(sockets.length, attached, 'Browsing previews must not attach to other shells');
+      await desktop.getByRole('button', { name: 'Show terminal', exact: true }).click();
+      await desktop.locator('.terminal-session:not([hidden]) .xterm-screen').waitFor();
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(resizes, sized, 'The address row must not resize the shell when the view changes');
+      await desktop.getByRole('button', { name: 'Show preview', exact: true }).click();
+      // The phone opens the same tabs with the same addresses.
+      await phone.addInitScript(() => localStorage.setItem('ormos.view', 'preview'));
+      await phone.goto(origin);
+      await frame(phone).getByRole('heading', { name: 'Second app' }).waitFor({ timeout: 8000 });
+      assert.equal(await address(phone).inputValue(), `${secondPort}/`);
+      assert.equal(await phone.locator('iframe').count(), 1, 'Other tabs load when first shown');
+      await phone.getByRole('tab', { name: `Terminal 1 ${firstPort}`, exact: true }).tap();
+      await frame(phone).getByRole('heading', { name: 'First app' }).waitFor();
+      assert.equal(await address(phone).inputValue(), `${firstPort}/?tab=1`);
+      // A change on one device reaches the other, in that tab only.
+      await go(phone, `${secondPort}/inside`);
+      await frame(phone).getByRole('heading', { name: 'Second app' }).waitFor();
+      await frame(desktop).getByRole('heading', { name: 'Second app' }).waitFor({ timeout: 8000 });
+      assert.equal(await address(desktop).inputValue(), `${secondPort}/inside`);
+      await desktop.getByRole('button', { name: 'Browser controls', exact: true }).click();
+      await desktop.getByRole('dialog', { name: 'Browser tools' }).getByRole('button', { name: 'Back', exact: true }).click();
+      await frame(desktop).getByRole('heading', { name: 'First app' }).waitFor();
+      await frame(phone).getByRole('heading', { name: 'First app' }).waitFor({ timeout: 8000 });
+      await desktop.reload();
+      await frame(desktop).getByRole('heading', { name: 'First app' }).waitFor({ timeout: 8000 });
+      assert.equal(await address(desktop).inputValue(), `${firstPort}/?tab=1`);
+      // Closing a tab removes its preview everywhere.
+      await desktop.getByRole('button', { name: 'Close Terminal 1' }).click();
+      await phone.locator('.tab').nth(1).waitFor({ state: 'detached', timeout: 8000 });
+      await frame(phone).getByRole('heading', { name: 'Second app' }).waitFor();
+      assert.equal(await phone.locator('iframe').count(), 1);
+    } finally {
+      await Promise.all([desktop.close(), phone.close()]);
+      for (const id of await ids()) await fetch(origin + '/api/action', {
+        method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill', id }),
+      });
+    }
+  });
   await t.test('phone uploads files to the server without touching the shell', async () => {
     const page = await browser.newPage({ viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
     try {
@@ -674,10 +752,15 @@ finally:
       await page.route('**/api/ports', route => { polls.push(route); });
       await page.goto(origin);
       const address = page.getByRole('combobox', { name: 'Preview address' });
+      await page.getByText('No live tabs. Tap + to start one.').waitFor();
+      assert.equal(openings.length, 0, 'A fresh preview must not create an unused shell');
+      assert.equal(await address.count(), 0, 'A preview belongs to a tab');
+      // A tab added from the preview starts its shell without attaching to it.
+      await page.getByRole('button', { name: 'New terminal tab' }).click();
       await address.waitFor();
+      assert.equal(openings.length, 1);
       assert(!assets.some(url => /TerminalPane-/.test(url)), 'Preview must not fetch xterm JavaScript or CSS');
       assert.equal(sockets.length, 0, 'Preview must not replay terminal history');
-      assert.equal(openings.length, 0, 'A fresh preview must not create an unused shell');
       await address.click();
       await page.waitForFunction(() => document.querySelector('.preview-history'));
       for (let attempt = 0; polls.length === 0; attempt++) { assert(attempt < 100); await new Promise(resolve => setTimeout(resolve, 10)); }
@@ -688,7 +771,7 @@ finally:
       await cancelled;
       await page.waitForFunction(() => document.querySelector('.status-dot.online'));
       assert.equal(sockets.length, 1);
-      assert.equal(openings.length, 1, 'The first terminal view must open one shell');
+      assert.equal(openings.length, 1, 'The terminal view must attach to the tab\'s shell, not open another');
       assert(assets.some(url => /TerminalPane-.*\.js$/.test(url)));
       await page.getByRole('button', { name: 'Show preview', exact: true }).click();
       await page.getByRole('button', { name: 'Show terminal', exact: true }).click();
@@ -1340,8 +1423,12 @@ print('PAINT_FINISHED', flush=True)
         await otherAddress.fill(String(firstPort));
         await otherAddress.press('Enter');
         await other.frameLocator('iframe').getByRole('heading', { name: 'First app' }).waitFor();
-        await frame().getByRole('heading', { name: 'Second app' }).waitFor();
+        // A tab has one address: every window on it follows the change.
+        await frame().getByRole('heading', { name: 'First app' }).waitFor({ timeout: 8000 });
+        assert.equal(await address.inputValue(), `${firstPort}/`);
         await other.close();
+        await navigate(String(secondPort));
+        await frame().getByRole('heading', { name: 'Second app' }).waitFor();
         await page.getByRole('button', { name: 'Browser controls', exact: true }).click();
         const popup = page.waitForEvent('popup');
         await page.getByRole('button', { name: 'Open preview in new tab', exact: true }).click();

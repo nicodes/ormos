@@ -146,7 +146,7 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
     }
     if read && path == "/api/terminals" {
         return Ok(data(
-            json!({"v":1,"sharedTabs":true,"terminals":workspace.list()}),
+            json!({"v":1,"sharedTabs":true,"sharedPreviews":true,"terminals":workspace.list()}),
         ));
     }
     if read && path == "/api/ports" {
@@ -181,7 +181,11 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
     }
     if matches!(
         path.as_str(),
-        "/api/action" | "/api/preview" | "/api/upload" | "/api/terminal-label"
+        "/api/action"
+            | "/api/preview"
+            | "/api/upload"
+            | "/api/terminal-label"
+            | "/api/terminal-preview"
     ) {
         if method != Method::POST {
             return Ok((
@@ -210,6 +214,19 @@ async fn dispatch(app: &Arc<App>, mut request: Request, authority: &str) -> Resu
                 .terminal(&input.id)?
                 .rename(&input.label, input.if_unset)?;
             return Ok(data(json!({"v":1,"label":label})));
+        }
+        if path == "/api/terminal-preview" {
+            let input: TabPreview =
+                serde_json::from_slice(&bytes).map_err(|_| invalid("invalid preview address"))?;
+            if workspace.config.policy()?.terminals_disabled {
+                return Err(fail(403, "local policy disables terminals"));
+            }
+            let preview = workspace.terminal(&input.id)?.set_preview(
+                input.port,
+                &input.path,
+                input.if_unset,
+            )?;
+            return Ok(data(json!({"v":1,"preview":preview})));
         }
         if path == "/api/preview" {
             let input: Preview =
@@ -306,6 +323,15 @@ struct Action {
 struct Rename {
     id: String,
     label: String,
+    #[serde(default)]
+    if_unset: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TabPreview {
+    id: String,
+    port: u16,
+    path: String,
     #[serde(default)]
     if_unset: bool,
 }
