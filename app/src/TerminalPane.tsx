@@ -12,6 +12,7 @@ import { createTerminalOutput } from "./terminalOutput";
 import { bindTerminalEdits } from "./terminalEdits";
 import { bindTerminalTouch } from "./terminalTouch";
 import { bindTerminalPixelScroll } from "./terminalPixelScroll";
+import { bindTerminalMirror } from "./terminalMirror";
 
 export type TerminalControls = { focus: () => void; keyboard: () => void; type: (data: string) => void; paste: (data: string) => void; scrollToBottom: () => void };
 export default function TerminalPane(props: {
@@ -37,14 +38,27 @@ export default function TerminalPane(props: {
     let screen: ReturnType<typeof openTerminalScreen> | undefined;
     const closeScreen = () => { screen?.dispose(); screen = undefined; };
     const replay = bindTerminalReplay(container, terminal, closeScreen);
-    let refitOnInput = false;
+    const mirror = bindTerminalMirror(container, terminal.element!);
+    // The grid this device last gave the PTY. Any other grid, live or replayed
+    // after a reconnect, means a different device is driving the terminal.
+    let mine: { cols: number; rows: number } | undefined;
+    let foreign = false, attached = false;
     const output = createTerminalOutput((data, parsed) => terminal.write(data, parsed), () => terminal.reset(), queueMicrotask, {
       resize: size => {
-        if (!replaying && (terminal.cols !== size.cols || terminal.rows !== size.rows)) refitOnInput = true;
+        foreign = mine?.cols !== size.cols || mine.rows !== size.rows;
         terminal.resize(size.cols, size.rows);
         resize.observed(size);
+        mirror.set(foreign && !replaying);
       },
-      ready: () => { replaying = false; resize.reconnect(); replay.ready(); },
+      ready: () => {
+        replaying = false;
+        // Opening a terminal is using it. A dropped connection that returns
+        // on an idle device must not take the grid from the device in use.
+        if (!attached || !foreign) resize.reconnect();
+        attached = true;
+        mirror.set(foreign);
+        replay.ready();
+      },
     });
     const textarea = terminal.textarea!;
     const touchKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
@@ -83,9 +97,12 @@ export default function TerminalPane(props: {
     };
     const resize = createTerminalResize(() => {
       if (replaying || document.hidden || container.closest("[hidden],[inert]") || !container.clientWidth || !container.clientHeight) return;
-      refitOnInput = false;
+      foreign = false; mirror.set(false);
       fit.fit();
-      return { cols: terminal.cols, rows: terminal.rows };
+      const size = { cols: terminal.cols, rows: terminal.rows };
+      // An unsent grid is not the PTY's: the next connection settles ownership.
+      if (socket?.readyState === WebSocket.OPEN) mine = size;
+      return size;
     }, size => { touchScroll.stop(); return send({ type: "resize", ...size }); });
     let handoff: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
@@ -178,7 +195,7 @@ export default function TerminalPane(props: {
     const reclaim = () => {
       if (!document.hidden && !container.closest("[hidden],[inert]")) resize.request();
     };
-    const interact = () => { if (refitOnInput) reclaim(); };
+    const interact = () => { if (foreign) reclaim(); };
     window.addEventListener("focus", reclaim);
     document.addEventListener("visibilitychange", reclaim);
     document.addEventListener("pointerdown", interact, true);
@@ -193,7 +210,7 @@ export default function TerminalPane(props: {
     connect();
     onCleanup(() => {
       disposed = true; generation++; clearTimeout(retry); discovery?.abort(); observer.disconnect(); resize.dispose(); output.dispose(); transportInput.dispose(); socket?.close();
-      clearTimeout(handoff); closeScreen(); replay.dispose(); touchScroll.dispose();
+      clearTimeout(handoff); closeScreen(); replay.dispose(); touchScroll.dispose(); mirror.dispose();
       window.removeEventListener("focus", reclaim);
       document.removeEventListener("visibilitychange", reclaim);
       document.removeEventListener("pointerdown", interact, true);
