@@ -7,7 +7,7 @@
 "actionlint" = "1.7.12"
 "shellcheck" = "0.11.0"
 
-"github:nicodes/akros" = "0.8.0"
+"github:nicodes/akros" = "0.10.0"
 gh = "2.83.0"
 gitleaks = "8.30.1"
 jq = "1.8.1"
@@ -121,11 +121,10 @@ run = [
 [tasks."test:security"]
 description = "Audit Rust and npm dependencies and scan source files"
 run = [
-    "akros recipe security",
-    """if test "${ORMOS_RUN_ADVISORIES:-1}" = 1; then cargo audit --file Cargo.lock --deny warnings && cargo audit --file crates/api/Cargo.lock --deny warnings; fi""",
+    # ORMOS_RUN_ADVISORIES=0 leaves out the Cargo audit, as ci.yml does on all but one job.
+    """cargo=; if test "${ORMOS_RUN_ADVISORIES:-1}" = 1; then cargo="--cargo . --cargo crates/api --deny warnings"; fi; akros recipe security $cargo --npm app --audit-level high""",
     "mkdir -p .artifacts/security/rust-inputs/cli .artifacts/security/rust-inputs/api && cp Cargo.lock .artifacts/security/rust-inputs/cli/Cargo.lock && cp crates/api/Cargo.lock .artifacts/security/rust-inputs/api/Cargo.lock",
     "trivy fs --quiet --scanners vuln --pkg-types library --include-dev-deps --list-all-pkgs --format json --output .artifacts/security/rust-source.json .artifacts/security/rust-inputs",
-    "cd app && npm audit --audit-level=high",
 ]
 
 [tasks._test-artifacts]
