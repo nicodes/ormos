@@ -24,3 +24,5 @@ managed = ["nicodes/komizo/*"]
 name = "Ormos"
 kind = "tool"
 component = "ormos"
+[workflows]
+merge = "ci-legacy"
